@@ -1,0 +1,23 @@
+name: packages end-to-end
+description: >-
+  Build the .deb/.rpm, publish them to a throwaway signed repository, check the
+  publisher against a tampered bucket and a key rotation, install, upgrade,
+  downgrade, remove and purge them on every supported distribution, and run
+  install.sh over https and under systemd (deploy/packaging/e2e.sh).
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: go.mod
+
+    # Same version as the publishing workflows: these are the packages that ship.
+    - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+      with:
+        version: v2.18.0
+        install-only: true
+
+    - name: package e2e
+      shell: bash
+      run: sh deploy/packaging/e2e.sh

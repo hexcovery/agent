@@ -1,0 +1,19 @@
+{{- if and .Values.rbac.create .Values.clusterAgent.enabled -}}
+# Leader election for the cluster agent: contend for one Lease in this namespace so
+# exactly one replica collects at a time.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "hexcovery-agent.fullname" . }}-leader
+  labels:
+    {{- include "hexcovery-agent.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    resourceNames: ["hexcovery-agent-cluster"]
+    verbs: ["get", "update"]
+  # RBAC cannot limit a create to a name.
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["create"]
+{{- end }}

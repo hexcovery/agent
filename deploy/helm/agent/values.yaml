@@ -1,0 +1,219 @@
+# Default values for hexcovery-agent
+# This is a YAML-formatted file.
+
+# Image configuration
+image:
+  repository: registry.hexcovery.com/hexcovery-agent/agent
+  tag: ""            # defaults to the chart appVersion (set at publish time)
+  pullPolicy: IfNotPresent
+
+# Server configuration
+server:
+  endpoint: "ingest.hexcovery.com:4317"
+  # The API key: either apiKey (the chart renders a Secret from it; prefer a
+  # values file over --set so it stays out of the shell history) or
+  # existingSecret, a Secret you manage, read at existingSecretKey. One of the
+  # two is required.
+  #
+  # Rotating it takes a restart: the key is an env var from a Secret, which a
+  # container reads once at startup, so changing the Secret leaves the running
+  # pods on the old key. Create the new key, upgrade, `kubectl rollout restart`
+  # both workloads, and revoke the old one only after that — revoking first
+  # makes every pod exit at once and lose what it was holding.
+  apiKey: ""
+  existingSecret: ""
+  existingSecretKey: "api-key"
+  tls: true
+  # Opt-in to ship the API key over a plaintext connection to a non-loopback
+  # endpoint (e.g. TLS terminated by a mesh sidecar). Leave false normally —
+  # the agent fails closed otherwise.
+  allowInsecure: false
+
+# Profile determines which collectors are enabled by default.
+# Options: linux | bare-metal | eks | gke | aks. Left EMPTY on purpose: the chart
+# is k8s-only by construction (the collectors.* toggles below already disable the
+# host collectors and enable Kubernetes), so no cloud-specific profile is assumed.
+# Set one only if you want that profile's defaults for un-toggled collectors.
+profile: ""
+
+# Global collection interval (can be overridden per collector)
+interval: 10s
+
+# Host metrics of every node — CPU, memory, load, disk I/O, network — read by the
+# DaemonSet from the node's /proc and /sys, mounted read-only under /host. Turns
+# on the host, disk and network collectors below. The node's disks (used/free)
+# come from the kubelet, so the host's root filesystem is never mounted.
+hostMetrics:
+  enabled: true
+
+# How the DaemonSet reaches its own node's kubelet (authenticated port, the
+# ServiceAccount token, RBAC nodes/stats + nodes/metrics).
+kubelet:
+  # Verify the kubelet's serving certificate against the cluster CA. Clusters
+  # whose kubelets serve self-signed certificates — their own metrics-server runs
+  # with --kubelet-insecure-tls, as on some managed services — need false.
+  tlsVerify: true
+  port: 10250
+
+# Collector configuration
+collectors:
+  # System metrics. host, disk and network follow hostMetrics.enabled; the
+  # intervals apply whenever a collector is on.
+  host:
+    enabled: false
+    interval: 5s
+
+  disk:
+    enabled: false
+    interval: 10s
+
+  network:
+    enabled: false
+    interval: 5s
+
+  # Needs hostAccess.hostPID: without it the pod sees only its own processes.
+  process:
+    enabled: false
+    interval: 10s
+    mode: all  # all processes (default); set "top" + top_n to trim volume
+
+  # Kubernetes metrics (enabled by default). Each DaemonSet pod reports its node
+  # and the pods scheduled on it; the cluster agent reports the cluster-wide
+  # objects. Narrow the scope with `namespace`.
+  kubernetes:
+    enabled: true
+    interval: 15s
+    clusterName: ""
+    namespace: ""
+    # Object labels + annotations collected onto every K8s entity (queryable in OQL as
+    # e.g. k8s_pod.labels.app, shown on the detail panels). Allowlisted to bound
+    # cardinality: an entry ending in "/" is a DOMAIN PREFIX (keeps every key under it),
+    # otherwise an EXACT key. Leave a list empty to keep the built-in generous defaults;
+    # setting a list REPLACES the default. value_max_bytes drops oversized values (the
+    # kubectl last-applied-configuration blob). Uncomment to override the defaults below.
+    metadata: {}
+      # label_allow:
+      #   # domains (prefix)
+      #   - app.kubernetes.io/
+      #   - kubernetes.io/
+      #   - beta.kubernetes.io/
+      #   - topology.kubernetes.io/
+      #   - node.kubernetes.io/
+      #   - node-role.kubernetes.io/
+      #   - helm.sh/
+      #   - hexcovery.com/
+      #   # bare keys (exact)
+      #   - app
+      #   - version
+      #   - component
+      #   - tier
+      #   - k8s-app
+      #   - env
+      #   - environment
+      #   - team
+      #   - owner
+      #   - release
+      # annotation_allow:
+      #   - prometheus.io/
+      #   - meta.helm.sh/
+      #   - deployment.kubernetes.io/
+      #   - kubernetes.io/
+      #   - checksum/
+      #   - hexcovery.com/
+      # value_max_bytes: 4096
+
+# Cluster agent: a single leader-elected Deployment that owns the cluster-wide K8s
+# objects (namespaces, workloads, jobs, HPAs, PVCs, events, and the pods no node
+# has taken yet), so those aren't collected once per node. The DaemonSet reports
+# its node, the pods on it and their containers, host metrics and container logs.
+# Keep enabled for K8s — without it, cluster-wide object metrics aren't collected.
+clusterAgent:
+  enabled: true
+  replicas: 1
+  # Its own ServiceAccount, holding the cluster-wide read permissions; the
+  # DaemonSet's account reads only pods, namespaces, nodes and their kubelets'
+  # stats. Default: <fullname>-cluster.
+  serviceAccountName: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  # Not the DaemonSet's `tolerations`: tolerating the cordon would put the
+  # cluster agent back on a node being drained. Name here the taints of the
+  # nodes `nodeSelector` sends it to.
+  tolerations: []
+
+# Log collection
+logs:
+  enabled: true
+  # K8s pod log attribution (service / project) comes from pod annotations
+  # via the log enricher, not from chart values — see the Pod Log Enricher.
+  # Container logs (tailed from the hostPath /var/log/pods, read-only mount).
+  # ENABLING THIS RUNS THE DAEMONSET AS ROOT (runAsUser: 0) so it can read the
+  # root-owned pod log files — the industry standard (Datadog, New Relic/Fluent Bit
+  # do the same). It stays hardened otherwise (all caps dropped, read-only rootfs,
+  # no privilege escalation). Set enabled: false to keep the agent non-root (no pod logs).
+  containerLogs:
+    enabled: true
+    # Must resolve to regular files: the tailer refuses symlinks. That is what
+    # /var/log/pods holds under containerd and CRI-O, while /var/log/containers
+    # is a directory of kubelet-made symlinks and would be refused.
+    path: /var/log/pods/*/*/*.log
+
+# Host-level privileges beyond the read-only /proc and /sys of hostMetrics.
+hostAccess:
+  # hostNetwork gives the pod the host's network namespace.
+  # Only needed if the agent exposes endpoints on the host IP.
+  hostNetwork: false
+  # hostPID gives the pod visibility of all host processes.
+  # Only needed for the process collector.
+  hostPID: false
+  # Extra capabilities for system collectors.
+  # DAC_READ_SEARCH: read files owned by other users (log files).
+  # SYS_PTRACE: read /proc of other processes (process collector).
+  extraCapabilities: []
+
+# The port of the pod where the agent answers Kubernetes' liveness and readiness
+# probes, and nothing else. With hostAccess.hostNetwork it opens on the node.
+healthPort: 5317
+
+# Resource limits
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+# Node selector
+nodeSelector: {}
+
+# Tolerations. The default tolerates every NoSchedule taint so the DaemonSet
+# runs on control-plane nodes too (their pod logs are wanted as much as any);
+# narrow it if those nodes must stay off-limits.
+tolerations:
+  - effect: NoSchedule
+    operator: Exists
+
+# Update strategy
+updateStrategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxUnavailable: 1
+
+# Service account of the DaemonSet (reads its node, its kubelet's stats and the
+# pods on it). The cluster agent's account is clusterAgent.serviceAccountName.
+serviceAccount:
+  create: true
+  name: hexcovery-agent
+
+# RBAC
+rbac:
+  create: true
+
+# Priority class
+priorityClassName: ""

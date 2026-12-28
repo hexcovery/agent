@@ -1,0 +1,281 @@
+name: release
+
+# A release, started by hand from main once its tag is pushed: multi-arch image and
+# Helm chart (OCI) to the registry, tarballs + install.sh to the download bucket,
+# .deb/.rpm to the `stable` suite of the signed APT/RPM repositories.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version, X.Y.Z: its tag vX.Y.Z must be this commit"
+        required: true
+      reset_stable:
+        description: "The suite's first publish, or after a key revocation: start the stable suite from this release"
+        type: boolean
+        default: false
+
+# Two releases at once would rebuild the stable indexes from the same snapshot
+# of the bucket and the second would drop the first's packages.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  S3_ENDPOINT: https://s3.fr-par.scw.cloud
+  BUCKET: hexcovery-agent-releases
+  REGISTRY: rg.fr-par.scw.cloud
+  STAGING_IMAGE: rg.fr-par.scw.cloud/hexcovery-agent-staging/agent
+  PUBLIC_IMAGE: rg.fr-par.scw.cloud/hexcovery-agent/agent
+  PUBLIC_CHARTS: rg.fr-par.scw.cloud/hexcovery-agent/charts
+
+# workflow_dispatch can be fired from any branch, and this workflow overwrites
+# what everybody installs: every job runs on main only.
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/checks
+
+  packages:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/packages-e2e
+
+  release:
+    needs: [check, packages]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # Holds the publishing secrets; GitHub gives them to jobs on main only.
+    environment: release
+    permissions:
+      contents: read
+      id-token: write     # cosign keyless
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0      # the tags
+          persist-credentials: false
+
+      - name: Refuse a version whose tag is not this commit
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if ! printf '%s' "$VERSION" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+'; then
+            echo "::error::the version must be X.Y.Z, with no leading v"
+            exit 1
+          fi
+          if ! tagged=$(git rev-parse --quiet --verify "refs/tags/v${VERSION}^{commit}"); then
+            echo "::error::there is no tag v${VERSION} — push it on this commit first"
+            exit 1
+          fi
+          if [ "$tagged" != "$GITHUB_SHA" ]; then
+            echo "::error::v${VERSION} is ${tagged}, not ${GITHUB_SHA} — tag the commit you release, or cut the next version"
+            exit 1
+          fi
+
+      # A version is one commit. Re-running a failed release of the same commit
+      # is fine (the repositories keep the packages already published); the
+      # same number from another commit would publish a tarball and an image
+      # that differ from the package carrying that number.
+      - name: Refuse a version already released from another commit
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          # Outside the checkout: goreleaser refuses a release from a dirty tree,
+          # untracked files included.
+          marker="${RUNNER_TEMP}/released-commit"
+          code=$(curl -sS --proto '=https' -o "$marker" -w '%{http_code}' "${S3_ENDPOINT}/${BUCKET}/${VERSION}/commit")
+          case "$code" in
+            200)
+              # Hex only: the file comes from the bucket and is echoed into the
+              # log, where a line starting with :: is a workflow command.
+              released=$(head -c 64 "$marker" | tr -cd '0-9a-f')
+              if [ "$released" != "$GITHUB_SHA" ]; then
+                echo "::error::${VERSION} was released from commit ${released:-<unreadable>}, not ${GITHUB_SHA} — a published version is never rebuilt from other code: cut the next version"
+                exit 1
+              fi ;;
+            403|404) ;;
+            *) echo "::error::could not read ${BUCKET}/${VERSION}/commit (HTTP ${code}) — cannot tell whether ${VERSION} is already released"; exit 1 ;;
+          esac
+
+      # No cache: what is published is built from what go.sum verifies.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # It installs the cosign its own release names: 3, whose signatures are
+      # checked with the commands of SECURITY.md.
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - uses: anchore/sbom-action/download-syft@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
+
+      # The helm the chart tests rendered with, not the runner's own.
+      - name: Read the pinned helm version
+        id: tools
+        run: |
+          version=$(awk '$1 == "HELM_VERSION" { print $3; exit }' Makefile)
+          if [ -z "$version" ]; then
+            echo "::error::HELM_VERSION is not set in the Makefile"
+            exit 1
+          fi
+          echo "helm=${version}" >> "$GITHUB_OUTPUT"
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ steps.tools.outputs.helm }}
+
+      - name: Log in to the registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: nologin
+          password: ${{ secrets.REGISTRY_SECRET_KEY }}
+
+      - name: goreleaser (build + packages + staging image + sign checksums + SBOM)
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        env:
+          GORELEASER_CURRENT_TAG: v${{ inputs.version }}
+        with:
+          version: v2.18.0
+          args: release --clean
+
+      # goreleaser pushed into the private staging namespace: nothing before the
+      # promotion below is reachable by anybody else.
+      - name: Read the staged image digest
+        id: staged
+        # A dockers_v2 image is listed with type "Docker Image", its digest in extra.
+        run: |
+          digest=$(python3 -c 'import json;print(next((a["extra"]["Digest"] for a in json.load(open("dist/artifacts.json")) if a["type"]=="Docker Image" and a.get("extra",{}).get("Digest")), ""))')
+          if [ -z "$digest" ]; then
+            echo "::error::goreleaser published no image digest — dist/artifacts.json has no Docker Image entry with a digest"
+            exit 1
+          fi
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Trivy scan (linux/amd64)
+        uses: ./.github/actions/trivy-image
+        with:
+          image: ${{ env.STAGING_IMAGE }}@${{ steps.staged.outputs.digest }}
+          platform: linux/amd64
+
+      - name: Trivy scan (linux/arm64)
+        uses: ./.github/actions/trivy-image
+        with:
+          image: ${{ env.STAGING_IMAGE }}@${{ steps.staged.outputs.digest }}
+          platform: linux/arm64
+
+      # Before anything of this version is public: a run that fails from here on
+      # has published something, and its re-run must come from this commit.
+      - name: Record the commit this version is published from
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.RELEASES_ACCESS_KEY }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.RELEASES_SECRET_KEY }}
+          AWS_DEFAULT_REGION: fr-par
+          VERSION: ${{ inputs.version }}
+        run: |
+          printf '%s\n' "$GITHUB_SHA" > "${RUNNER_TEMP}/commit"
+          aws s3 cp "${RUNNER_TEMP}/commit" "s3://${BUCKET}/${VERSION}/commit" --endpoint-url "$S3_ENDPOINT" --content-type text/plain
+
+      # Copied, not rebuilt: the digest that was scanned is the digest that is
+      # published and signed.
+      - name: Promote the image to the public registry
+        env:
+          VERSION: ${{ inputs.version }}
+          DIGEST: ${{ steps.staged.outputs.digest }}
+        run: |
+          docker buildx imagetools create \
+            -t "${PUBLIC_IMAGE}:${VERSION}" \
+            -t "${PUBLIC_IMAGE}:latest" \
+            "${STAGING_IMAGE}@${DIGEST}"
+          published=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "${PUBLIC_IMAGE}:${VERSION}")
+          if [ "$published" != "$DIGEST" ]; then
+            echo "::error::promotion changed the digest ($DIGEST -> $published) — the scanned image is not the published one"
+            exit 1
+          fi
+
+      - name: Sign the published image
+        env:
+          DIGEST: ${{ steps.staged.outputs.digest }}
+        run: cosign sign --yes "${PUBLIC_IMAGE}@${DIGEST}"
+
+      # Before the step below moves install.sh, latest/ and the version marker:
+      # the one-liner installs from the repository, which must already hold
+      # the version they announce.
+      - name: Publish the stable APT and RPM repositories
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.RELEASES_ACCESS_KEY }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.RELEASES_SECRET_KEY }}
+          AWS_DEFAULT_REGION: fr-par
+          PKG_SIGNING_KEY: ${{ secrets.PKG_SIGNING_KEY }}
+          PKG_SIGNING_PASSPHRASE: ${{ secrets.PKG_SIGNING_PASSPHRASE }}
+          PKG_RESET_SUITE: ${{ inputs.reset_stable && 'stable' || '' }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq apt-utils createrepo-c rpm
+          sh deploy/packaging/publish-repo.sh stable dist "s3://${BUCKET}"
+
+      - name: Upload the tarballs and install.sh
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.RELEASES_ACCESS_KEY }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.RELEASES_SECRET_KEY }}
+          AWS_DEFAULT_REGION: fr-par
+          VERSION: ${{ inputs.version }}
+        run: |
+          aws s3 cp dist/ "s3://${BUCKET}/${VERSION}/" --recursive --endpoint-url "$S3_ENDPOINT" \
+            --exclude "*" \
+            --include "hexcovery-agent_linux_*.tar.gz" \
+            --include "checksums.txt*" \
+            --include "*.sbom.json"
+          aws s3 sync "s3://${BUCKET}/${VERSION}/" "s3://${BUCKET}/latest/" --endpoint-url "$S3_ENDPOINT" --delete
+          aws s3 cp deploy/install.sh "s3://${BUCKET}/install.sh" --endpoint-url "$S3_ENDPOINT"
+          # What `curl https://get.hexcovery.com/version` answers.
+          printf '%s\n' "${VERSION}" > "${RUNNER_TEMP}/version"
+          aws s3 cp "${RUNNER_TEMP}/version" "s3://${BUCKET}/version" --endpoint-url "$S3_ENDPOINT" --content-type text/plain
+
+      # Straight to the public namespace: Trivy scans images, not charts.
+      - name: Publish and sign the Helm chart
+        env:
+          REGISTRY_SECRET_KEY: ${{ secrets.REGISTRY_SECRET_KEY }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          printf '%s' "$REGISTRY_SECRET_KEY" | helm registry login "$REGISTRY" -u nologin --password-stdin
+          helm package deploy/helm/agent --version "$VERSION" --app-version "$VERSION" --destination "$RUNNER_TEMP"
+          if ! pushed=$(helm push "${RUNNER_TEMP}/agent-${VERSION}.tgz" "oci://${PUBLIC_CHARTS}" 2>&1); then
+            echo "$pushed"
+            echo "::error::the chart was not pushed — the output above says why"
+            exit 1
+          fi
+          echo "$pushed"
+          digest=$(echo "$pushed" | awk '$1 == "Digest:" { print $2 }')
+          case "$digest" in
+            sha256:*) ;;
+            *) echo "::error::helm push printed no digest, so the published chart is not signed"; exit 1 ;;
+          esac
+          cosign sign --yes "${PUBLIC_CHARTS}/agent@${digest}"
+
+      # Checked with an anonymous pull, which says what anybody can read. The
+      # staging namespace is where an image sits before the scan.
+      - name: Assert the public registry is public and the staging one is not
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          python3 -I deploy/assert-pullable.py \
+            "public=${PUBLIC_IMAGE}:${VERSION}" \
+            "public=${PUBLIC_CHARTS}/agent:${VERSION}" \
+            "private=${STAGING_IMAGE}:${VERSION}"

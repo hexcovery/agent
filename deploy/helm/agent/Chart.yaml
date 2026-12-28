@@ -1,0 +1,18 @@
+apiVersion: v2
+name: agent
+description: Hexcovery Agent for metrics and logs collection
+type: application
+# The chart shares the agent's version, which release.yml sets as it packages it.
+# Installed from a checkout, give it an image.tag.
+version: 0.0.0
+appVersion: "0.0.0"
+keywords:
+  - hexcovery
+  - metrics
+  - logs
+  - kubernetes
+maintainers:
+  - name: Hexcovery Team
+home: https://hexcovery.com
+sources:
+  - https://github.com/hexcovery/agent

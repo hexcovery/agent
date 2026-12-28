@@ -1,0 +1,51 @@
+{{- if .Values.clusterAgent.enabled -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "hexcovery-agent.fullname" . }}-cluster
+  labels:
+    {{- include "hexcovery-agent.labels" . | nindent 4 }}
+data:
+  config.yaml: |
+    server:
+      endpoint: {{ .Values.server.endpoint | quote }}
+      tls: {{ .Values.server.tls }}
+      allow_insecure: {{ .Values.server.allowInsecure }}
+
+    profile: {{ .Values.profile }}
+    interval: {{ .Values.interval }}
+
+    collectors:
+      # The cluster agent owns the K8s API object collection only — no node-local
+      # metrics (those are the DaemonSet's job).
+      host:
+        enabled: false
+      disk:
+        enabled: false
+      filesystem:
+        enabled: false
+      network:
+        enabled: false
+      process:
+        enabled: false
+
+      kubernetes:
+        enabled: {{ .Values.collectors.kubernetes.enabled }}
+        role: cluster
+        {{- if .Values.collectors.kubernetes.interval }}
+        interval: {{ .Values.collectors.kubernetes.interval }}
+        {{- end }}
+        {{- if .Values.collectors.kubernetes.clusterName }}
+        cluster_name: {{ .Values.collectors.kubernetes.clusterName | quote }}
+        {{- end }}
+        {{- if .Values.collectors.kubernetes.namespace }}
+        namespace: {{ .Values.collectors.kubernetes.namespace | quote }}
+        {{- end }}
+        {{- with .Values.collectors.kubernetes.metadata }}
+        metadata:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+
+    # No logs section: the cluster agent is not a node, and the role itself
+    # decides that — it runs the K8s object collectors and nothing else.
+{{- end }}

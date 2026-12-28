@@ -1,0 +1,189 @@
+# Hexcovery Agent — reference configuration.
+# Full docs: https://docs.hexcovery.com/data-collection/agent-configuration/
+#
+# The agent ships RICH defaults baked into the BINARY (high-resolution intervals,
+# all processes, system logs). This file is the documented reference: the values
+# shown as comments are the built-in defaults — uncomment one only to OVERRIDE it.
+# So a near-empty config already collects richly; you edit here to TRIM or ATTRIBUTE.
+#
+# A key the agent does not know STOPS IT AT STARTUP, naming the key and its line,
+# so a misspelling fails loudly here rather than silently doing nothing and
+# turning up later as missing data.
+
+# ============================================================================
+# Server (required)
+# ============================================================================
+server:
+  # Ingest endpoint.
+  endpoint: "ingest.hexcovery.com:4317"
+
+  # API key. Leave empty here and set it via the HEXCOVERY_API_KEY environment
+  # variable (the installer writes it to /etc/hexcovery-agent/environment) so the
+  # API key never sits in this file.
+  api_key: ""
+
+  # TLS is required to a remote endpoint (the API key rides in gRPC metadata).
+  tls: true
+  # allow_insecure: false   # opt-in to send the key over plaintext to a remote
+                            # endpoint (e.g. TLS terminated by a trusted sidecar)
+
+# ============================================================================
+# Profile — which collectors are enabled
+#   linux | bare-metal | eks | gke | aks
+# ============================================================================
+profile: linux
+
+# What the agent holds back is decided per source, each with its own switch:
+#   collectors.process.scrub_args        command-line arguments  (on by default)
+#   logs.journald.coredump_payload       crash dump contents     (held back by default)
+#   logs.journald.scrub_fields           structured log fields   (off by default)
+# The first two protect you out of the box; the third does nothing until you
+# name the fields, because those exist only if your own code or runtime emits
+# them. Each is documented where it sits, below.
+
+# ============================================================================
+# Collection intervals. The binary already runs each collector at the cadence its
+# data deserves, and those cadences are what the product is tuned around.
+# `interval:` below is NOT one of them: it is a single value that REPLACES all of
+# them at once, so writing it lowers resolution rather than confirming it. Reach
+# for it only to deliberately turn the whole agent down.
+# ============================================================================
+# interval: 30s            # replaces every built-in cadence with this one
+
+# host_root: ""            # where the host's /proc and /sys are mounted when the agent runs
+                           # in a container (the Helm chart sets /host); empty on a host
+
+# ============================================================================
+# Collectors
+#
+# `enabled` decides whether a collector runs. Leave it out and the profile
+# decides; write it and you win, false included. Every other key — interval,
+# mode, top_n — says HOW a collector runs, never whether: a collector you never
+# enabled stays off no matter what else you configure under it.
+# ============================================================================
+collectors:
+  host:
+    # enabled: false   # uncomment to turn off a collector the profile turns on
+  network:
+    # enabled: false
+  disk:
+    # enabled: false
+  filesystem:
+    # enabled: false
+
+  process:
+    # enabled: false
+    # mode: all  # default; set "top" + top_n: <N> to collect only the busiest N by CPU/mem
+    # scrub_args: true              # default. The value of any argument whose NAME CONTAINS one of
+                                    # the built-in words is replaced with ******** before the
+                                    # command line leaves the host. Built-in words (in the binary,
+                                    # so they keep improving with each release): password, passwd,
+                                    # pwd, secret, token, api_key, apikey, auth, credential, bearer,
+                                    # private_key, access_key, session_key — with `-` and `.` read
+                                    # as `_`, so --api-key and --api_key both count.
+                                    # Recognised shapes: --password=x, --password x, PASSWORD=x,
+                                    # "Authorization: Bearer x", and the credentials inside any
+                                    # connection string (postgres://user:pw@host → the password
+                                    # alone is masked, wherever the URL appears).
+                                    # NOT recognised: short flags. `mysqldump -pSECRET` ships as
+                                    # typed, because -p is a password for mysql and a port for
+                                    # ssh, and an argument list does not say which program ran.
+    # custom_sensitive_words: []    # more argument names to treat as secrets, added to the
+                                    # built-in list (substring match, like the built-ins)
+
+  # Disk health — OFF by default (bare-metal only). Enable per host that has the hardware.
+  smart:
+    enabled: false   # SMART for all disk classes. Runs smartctl, which needs device
+                     # capabilities the agent does not hold by default — the installer
+                     # grants them with HEXCOVERY_ENABLE_SMART=1. Turning this on without
+                     # them collects nothing and warns once. See README § Disk health.
+    # interval: 5m
+  raid:
+    enabled: false   # software RAID (mdadm) from /proc/mdstat — no privilege needed.
+    # interval: 60s
+
+  kubernetes:
+    # enabled: true        # on with the eks/gke/aks/bare-metal profiles
+    # cluster_name: ""     # auto-detected from CLUSTER_NAME / *_CLUSTER_NAME env
+    # namespace: ""        # limit to one namespace (default: all)
+    # role: node           # node = this node, its pods and containers, from its kubelet;
+                           # cluster = the single cluster-wide agent (the Helm chart sets both)
+    # kubelet:             # how the node role reaches its own kubelet (HOST_IP from the downward API)
+    #   tls_verify: true   # false for kubelets serving self-signed certificates
+    #   port: 10250
+    # Object labels + annotations collected onto every K8s entity (queryable in OQL as
+    # e.g. k8s_pod.labels.app). Allowlisted: an entry ending in "/" is a domain PREFIX,
+    # otherwise an EXACT key. Empty list = the built-in defaults, shown here; a list you
+    # set replaces them. value_max_bytes drops oversized values. Uncomment to override:
+    # metadata:
+    #   label_allow: [app.kubernetes.io/, kubernetes.io/, beta.kubernetes.io/, topology.kubernetes.io/,
+    #                 node.kubernetes.io/, node-role.kubernetes.io/, helm.sh/, hexcovery.com/, app, version,
+    #                 component, tier, k8s-app, env, environment, team, owner, release]
+    #   annotation_allow: [prometheus.io/, meta.helm.sh/, deployment.kubernetes.io/, kubernetes.io/, checksum/, hexcovery.com/]
+    #   value_max_bytes: 4096
+
+# ============================================================================
+# Logs
+#
+# ON BY DEFAULT on host installs, as three INDEPENDENT, ADDITIVE groups (the
+# binary holds the defaults — shown commented here). All collected UNATTRIBUTED
+# (infrastructure, reachable from the host, never in a Project):
+#   system_defaults    → the common /var/log files (syslog, messages, kern, dpkg).
+#                        NOT auth.log: it records sudo lines with their arguments,
+#                        so it is yours to add under `paths` below if you want it.
+#   service_defaults   → auto-detect nginx/apache/postgresql/mysql/docker logs,
+#                        tagged with a service NAME only (still no Project)
+#   journald.all_units → every journald unit
+# Set any to `false` to disable just that group. Anything you add under
+# `paths` / `journald.units` is ADDED ON TOP and OVERRIDES that specific log —
+# attribute it to a dashboard Project with `service:` (the piece) + `project:`.
+# (With all_units on, listing a unit ATTRIBUTES it without filtering out the
+#  rest; set all_units: false to instead collect ONLY the listed units.)
+#
+# KEEP THE PATHS LOCAL. A path on a network filesystem (NFS, CIFS) blocks the
+# tailer for as long as the server is away — the reads are uninterruptible —
+# and it stops every other file with it. inotify does not fire over NFS anyway,
+# so a remote path would only be re-read on the 30s discovery pass.
+# ============================================================================
+# logs:
+#   # system_defaults: true       # default
+#   # service_defaults: true      # default
+#   paths:
+#     - path: /var/log/myapp/*.log
+#       labels: {source: app}
+#       service: payment-service    # → OTel service.name
+#       project: ecommerce          # → OTel service.namespace (dashboard Project)
+#       parser: auto                # auto (default) | json | cri
+#   journald:
+#     # enabled: false            # no journald at all, whatever else is set here
+#     # all_units: true           # default
+#     units:
+#       - name: shop-api            # attribute this unit (the rest still collected)
+#         service: api
+#         project: shop
+#
+#     # --- What a journal entry is allowed to carry out of this host ---------
+#     #
+#     # coredump_payload: false
+#     #   Default. When a process crashes, systemd-coredump writes a journal
+#     #   entry holding that process's ENTIRE ENVIRONMENT (COREDUMP_ENVIRON),
+#     #   its raw command line and its memory map — every credential it held,
+#     #   in clear, in one entry. Only the diagnosis is collected: which unit,
+#     #   which binary, which signal (COREDUMP_UNIT, _COMM, _EXE,
+#     #   _SIGNAL_NAME, _PID). Set true on a host with nothing to protect —
+#     #   staging — where a full dump is worth more than the risk.
+#     #
+#     # scrub_fields + custom_sensitive_patterns: off, and empty on purpose.
+#     #   Applications can attach structured fields to a journal entry
+#     #   (sd_journal_send, LogExtraFields=, and Docker's journald driver with
+#     #   --log-opt env=, which copies container environment variables in under
+#     #   their own names). Those fields are shipped as log attributes. There is
+#     #   NO built-in list here: they exist because your code or your runtime
+#     #   emits them, so which of them are secret is yours to say.
+#     #   PATTERNS ARE GLOBS OVER THE FIELD NAME, not substrings like the
+#     #   command-line list: "PGPASSWORD" matches that one name, "*PASSWORD*"
+#     #   matches the family. Matching ignores case. A matched field keeps its
+#     #   key and gets ******** as its value, so you can see it happened.
+#     #   The message text itself is never touched.
+#     # scrub_fields: false
+#     # custom_sensitive_patterns: ["*PASSWORD*", "*TOKEN*", "ACME_*_KEY"]

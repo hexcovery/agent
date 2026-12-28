@@ -1,0 +1,14 @@
+Name:	myproc
+State:	S (sleeping)
+Tgid:	1000
+Pid:	1000
+PPid:	1
+Uid:	0	0	0	0
+Gid:	0	0	0	0
+Threads:	7
+VmSize:	   1000000 kB
+VmRSS:	     48000 kB
+VmData:	     20000 kB
+RssShmem:	      1024 kB
+voluntary_ctxt_switches:	1500
+nonvoluntary_ctxt_switches:	42

@@ -1,0 +1,3 @@
+# Keeps the empty sysfs mount point tracked in git. The discard test reads only
+# /proc/diskstats, but procfs 0.21+ blockdevice.NewFS stats this sys mount at
+# construction, so the directory must exist in a clean checkout (CI).

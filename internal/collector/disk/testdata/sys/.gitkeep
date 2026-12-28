@@ -1,0 +1,2 @@
+# blockdevice.NewFS requires a readable sys mount point; this collector only
+# reads /proc/diskstats, so this dir is intentionally empty.

@@ -1,0 +1,6 @@
+cpu  100 200 300 400 500 600 700 800 900 0
+ctxt 123456
+btime 1700000000
+processes 99999
+procs_running 1
+procs_blocked 0

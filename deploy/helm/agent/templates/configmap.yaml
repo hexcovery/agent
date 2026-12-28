@@ -1,0 +1,89 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "hexcovery-agent.fullname" . }}
+  labels:
+    {{- include "hexcovery-agent.labels" . | nindent 4 }}
+data:
+  config.yaml: |
+    server:
+      endpoint: {{ .Values.server.endpoint | quote }}
+      tls: {{ .Values.server.tls }}
+      allow_insecure: {{ .Values.server.allowInsecure }}
+
+    profile: {{ .Values.profile }}
+    interval: {{ .Values.interval }}
+    {{- $hostMetrics := eq (include "hexcovery-agent.hostMetricsEnabled" .) "true" }}
+    {{- if $hostMetrics }}
+    host_root: /host
+    {{- end }}
+
+    collectors:
+      host:
+        enabled: {{ or .Values.collectors.host.enabled $hostMetrics }}
+        {{- if .Values.collectors.host.interval }}
+        interval: {{ .Values.collectors.host.interval }}
+        {{- end }}
+
+      disk:
+        enabled: {{ or .Values.collectors.disk.enabled $hostMetrics }}
+        {{- if .Values.collectors.disk.interval }}
+        interval: {{ .Values.collectors.disk.interval }}
+        {{- end }}
+
+      # The node's disks come from the kubelet: from in here this one would
+      # measure the container's own.
+      filesystem:
+        enabled: false
+
+      network:
+        enabled: {{ or .Values.collectors.network.enabled $hostMetrics }}
+        {{- if .Values.collectors.network.interval }}
+        interval: {{ .Values.collectors.network.interval }}
+        {{- end }}
+
+      process:
+        enabled: {{ .Values.collectors.process.enabled }}
+        {{- if .Values.collectors.process.interval }}
+        interval: {{ .Values.collectors.process.interval }}
+        {{- end }}
+        {{- if .Values.collectors.process.mode }}
+        mode: {{ .Values.collectors.process.mode }}
+        {{- end }}
+        {{- if .Values.collectors.process.top_n }}
+        top_n: {{ .Values.collectors.process.top_n }}
+        {{- end }}
+
+      kubernetes:
+        enabled: {{ .Values.collectors.kubernetes.enabled }}
+        # node: this DaemonSet reports its node, the pods scheduled on it and their
+        # containers (from the local kubelet), and enriches their logs; cluster-wide
+        # objects live on the cluster-agent Deployment.
+        role: node
+        kubelet:
+          tls_verify: {{ include "hexcovery-agent.kubeletTLSVerify" . }}
+          port: {{ include "hexcovery-agent.kubeletPort" . }}
+        {{- if .Values.collectors.kubernetes.interval }}
+        interval: {{ .Values.collectors.kubernetes.interval }}
+        {{- end }}
+        {{- if .Values.collectors.kubernetes.clusterName }}
+        cluster_name: {{ .Values.collectors.kubernetes.clusterName | quote }}
+        {{- end }}
+        {{- if .Values.collectors.kubernetes.namespace }}
+        namespace: {{ .Values.collectors.kubernetes.namespace | quote }}
+        {{- end }}
+        {{- with .Values.collectors.kubernetes.metadata }}
+        metadata:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+
+    {{- if .Values.logs.enabled }}
+    logs:
+      {{- if .Values.logs.containerLogs.enabled }}
+      paths:
+        - path: {{ .Values.logs.containerLogs.path | quote }}
+          labels:
+            source: container
+          parser: cri
+      {{- end }}
+    {{- end }}

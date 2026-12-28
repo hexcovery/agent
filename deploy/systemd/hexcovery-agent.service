@@ -1,0 +1,80 @@
+[Unit]
+Description=Hexcovery Agent - Metrics and Logs Collection
+Documentation=https://docs.hexcovery.com
+# Stopped before both: on SIGTERM the agent asks systemd (over D-Bus) whether a
+# reboot or poweroff is queued and tells the server.
+After=network-online.target dbus.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=hexcovery-agent
+Group=hexcovery-agent
+
+# systemd-journal: required by the JournaldTailer, which spawns
+#   journalctl --follow --output=json --all --unit=...
+# and otherwise sees an empty journal as a non-privileged user.
+# adm: gives read access to /var/log/* on Debian/Ubuntu when those files
+# exist (rsyslog, auth.log, etc.). Harmless when they don't.
+SupplementaryGroups=systemd-journal adm
+
+# Environment
+EnvironmentFile=-/etc/hexcovery-agent/environment
+
+# Binary and config
+ExecStart=/usr/bin/hexcovery-agent -config /etc/hexcovery-agent/config.yaml
+
+# Restart policy
+Restart=always
+RestartSec=10s
+
+# Resource limits
+LimitNOFILE=65536
+MemoryMax=512M
+
+# State directory
+StateDirectory=hexcovery-agent
+StateDirectoryMode=0750
+
+# Sandbox. The daemon reads /proc, /sys and /var/log, writes only its state
+# directory, and opens TCP connections to one endpoint; everything else is
+# denied. No device access: only the opt-in SMART drop-in adds it.
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/hexcovery-agent
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+SystemCallArchitectures=native
+UMask=0077
+
+# Full per-process visibility is granted by DEFAULT. CAP_DAC_READ_SEARCH lets the
+# agent read any file (e.g. other users' /proc/<pid>/io) regardless of mode, so the
+# process collector reports complete per-process I/O — the point of collecting all
+# processes. It is a READ-only DAC bypass, bounded by ProtectHome=true +
+# ProtectSystem=strict + NoNewPrivileges and the dedicated non-root user (no write,
+# no /home, no ptrace-attach).
+#
+# CAP_SYS_PTRACE stays CEILING-only (in the bounding set but NOT ambient): an
+# operator opts into the more invasive process introspection by adding it to
+# AmbientCapabilities in a drop-in. The device capabilities SMART needs are not
+# even in the ceiling — hexcovery-agent-smart.conf adds them, and nothing else
+# does.
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_SYS_PTRACE
+AmbientCapabilities=CAP_DAC_READ_SEARCH
+
+[Install]
+WantedBy=multi-user.target

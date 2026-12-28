@@ -1,0 +1,174 @@
+# Host binaries, .deb/.rpm, multi-arch image, signatures, SBOM. The image goes to the
+# registry; binaries and packages stay in dist/, and the workflows upload them to
+# what download.hexcovery.com serves. release.yml runs
+# `release`, edge.yml runs `release --snapshot`.
+# Validate with `goreleaser check` / `goreleaser release --snapshot`.
+version: 2
+
+builds:
+  - id: agent
+    main: ./cmd/agent
+    binary: hexcovery-agent
+    env:
+      - CGO_ENABLED=0
+    goos: [linux]
+    goarch: [amd64, arm64]
+    # Without it the binary carries the runner's absolute paths, and two builds
+    # of the same commit never match. goreleaser does not add it.
+    flags:
+      - -trimpath
+    # AGENT_REPORTED_VERSION is what `hexcovery-agent version` prints: edge
+    # reports edge-<sha12>, while its package carries a sortable version.
+    ldflags:
+      - -s -w
+      - -X main.Version={{ if index .Env "AGENT_REPORTED_VERSION" }}{{ .Env.AGENT_REPORTED_VERSION }}{{ else }}{{ .Version }}{{ end }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+# Edge (edge.yml) runs `release --snapshot`. Its package version is
+# <last release>.edge.<UTC timestamp>.<sha12>: it sorts above the release it
+# was built on and below the next one, for dpkg and rpm alike. A dot and not
+# semver's `+`, which ends up in every file name and URL, where `+` is read as a
+# space by S3 and by more than one HTTP stack.
+snapshot:
+  version_template: '{{ if index .Env "EDGE_PACKAGE_VERSION" }}{{ .Env.EDGE_PACKAGE_VERSION }}{{ else }}0.0.0+snapshot.{{ .ShortCommit }}{{ end }}'
+
+archives:
+  - id: agent
+    formats: [tar.gz]
+    name_template: "hexcovery-agent_{{ .Os }}_{{ .Arch }}"
+    # Setting `files` replaces goreleaser's default set, so anything the archive
+    # must carry is listed here — the licenses included, which have to reach
+    # whoever receives the binary. The tarball is the manual install for a
+    # distribution with neither apt nor dnf, so it also carries what the package
+    # would install.
+    files:
+      - README.md
+      - LICENSE
+      - NOTICE
+      - THIRD_PARTY_NOTICES
+      - src: deploy/systemd/hexcovery-agent.service
+        dst: hexcovery-agent.service
+      - src: deploy/systemd/hexcovery-agent-smart.conf
+        dst: hexcovery-agent-smart.conf
+      - src: config.example.yaml
+        dst: config.yaml.default
+
+# The package never ships config.yaml or environment: postinstall creates them
+# once from config.yaml.default and nothing touches them again, so no upgrade
+# can stop on a conffile prompt.
+nfpms:
+  - id: packages
+    ids: [agent]
+    package_name: hexcovery-agent
+    file_name_template: "{{ .ConventionalFileName }}"
+    vendor: Hexcovery
+    homepage: https://hexcovery.com
+    maintainer: Hexcovery <security@hexcovery.com>
+    description: Hexcovery agent — host metrics and logs for the Hexcovery observability platform.
+    license: Apache-2.0
+    formats: [deb, rpm]
+    bindir: /usr/bin
+    # Suggests, not Recommends: apt and dnf install recommended packages by
+    # default, and SMART is opt-in — smartmontools would also bring smartd.
+    suggests:
+      - smartmontools
+    # useradd/groupadd for postinstall: passwd on Debian, shadow-utils on RPM.
+    overrides:
+      deb:
+        dependencies:
+          - systemd
+          - passwd
+      rpm:
+        dependencies:
+          - systemd
+          - shadow-utils
+    contents:
+      - src: deploy/systemd/hexcovery-agent.service
+        dst: /usr/lib/systemd/system/hexcovery-agent.service
+        file_info:
+          mode: 0644
+      - src: deploy/systemd/hexcovery-agent-smart.conf
+        dst: /usr/share/hexcovery-agent/hexcovery-agent-smart.conf
+        file_info:
+          mode: 0644
+      - dst: /etc/hexcovery-agent
+        type: dir
+        file_info:
+          mode: 0750
+      - src: config.example.yaml
+        dst: /etc/hexcovery-agent/config.yaml.default
+        file_info:
+          mode: 0644
+      - src: README.md
+        dst: /usr/share/doc/hexcovery-agent/README.md
+        file_info:
+          mode: 0644
+      - src: LICENSE
+        dst: /usr/share/doc/hexcovery-agent/LICENSE
+        file_info:
+          mode: 0644
+      - src: NOTICE
+        dst: /usr/share/doc/hexcovery-agent/NOTICE
+        file_info:
+          mode: 0644
+      - src: THIRD_PARTY_NOTICES
+        dst: /usr/share/doc/hexcovery-agent/THIRD_PARTY_NOTICES
+        file_info:
+          mode: 0644
+    scripts:
+      postinstall: deploy/packaging/postinstall.sh
+      preremove: deploy/packaging/preremove.sh
+      postremove: deploy/packaging/postremove.sh
+    # Unsigned here on purpose: deploy/packaging/publish-repo.sh signs the RPMs
+    # with rpmsign as it publishes, so the signing key is needed in one step
+    # only. (`--skip=sign`, which edge needs, would also skip nfpm's signing.)
+
+# The archives only: publish-repo.sh signs the RPMs afterwards, which changes
+# their bytes, so a checksum of them here would not match what is published.
+# The packages are covered by the repositories' GPG signatures instead.
+checksum:
+  name_template: checksums.txt
+  ids: [agent]
+
+sboms:
+  - artifacts: archive
+    documents:
+      - "{{ .ArtifactName }}.sbom.json"
+
+# Keyless signing (Sigstore/Fulcio/Rekor) using the GitHub Actions OIDC token —
+# the workflow grants `id-token: write`. No keys to manage.
+signs:
+  - cmd: cosign
+    artifacts: checksum
+    signature: "${artifact}.sigstore.json"
+    args:
+      - sign-blob
+      - "--bundle=${signature}"
+      - "${artifact}"
+      - --yes
+    output: true
+
+# Into the private staging namespace: the workflow scans what lands here and only
+# then copies it to the public one. `latest` is deliberately absent — it names the
+# image people get, so it is the promotion, after the scan, that is allowed to
+# move it.
+dockers_v2:
+  - id: agent
+    dockerfile: Dockerfile.goreleaser
+    extra_files:
+      - LICENSE
+      - NOTICE
+      - THIRD_PARTY_NOTICES
+    images:
+      - rg.fr-par.scw.cloud/hexcovery-agent-staging/agent
+    tags:
+      - "{{ .Version }}"
+    platforms:
+      - linux/amd64
+      - linux/arm64
+
+# No GitHub Release: the workflow uploads the tarballs, checksums, signatures and
+# SBOMs to download.hexcovery.com/agent/<version>/ (mirrored to latest/) and the packages
+# through deploy/packaging/publish-repo.sh.
+release:
+  disable: true

@@ -1,0 +1,218 @@
+name: edge
+
+# The development channel: every push to main that changes more than
+# documentation. Multi-arch image (:<sha> and :edge), tarballs under edge/ in the
+# download bucket, .deb/.rpm in the `edge` suite of the APT/RPM repositories.
+# Installed with VERSION=edge (host) or image.tag=<sha> (Kubernetes); it reports
+# its version as edge-<sha>.
+#
+# goreleaser builds it from the release's own .goreleaser.yaml. The image copies
+# those binaries: compiling inside it would run the arm64 build under emulation.
+on:
+  push:
+    branches: [main]
+    paths:
+      - '**'
+      - '!**/*.md'
+  # For when a push did not start a run.
+  workflow_dispatch:
+    inputs:
+      reset_edge:
+        description: "The suite's first publish, or after a key revocation: start the edge suite from this build"
+        type: boolean
+        default: false
+
+# Queued, never cancelled: a run stopped while it publishes could leave a new
+# repomd.xml.asc beside the old repomd.xml, and every dnf would refuse the edge
+# repository until the next push. GitHub keeps only the newest pending run, so
+# the newest build still wins.
+concurrency:
+  group: edge
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  S3_ENDPOINT: https://s3.fr-par.scw.cloud
+  BUCKET: hexcovery-agent-releases
+  REGISTRY: rg.fr-par.scw.cloud
+  STAGING_IMAGE: rg.fr-par.scw.cloud/hexcovery-agent-staging/agent
+  PUBLIC_IMAGE: rg.fr-par.scw.cloud/hexcovery-agent/agent
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/checks
+
+  # Edge may break by definition: the package e2e runs only when the packaging
+  # changed since the last published edge build (a release always runs it).
+  # The gate is a step, not a job-level `if`, so the job never ends skipped.
+  packages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Did the packaging change?
+        id: changed
+        run: sh deploy/packaging/e2e-needed.sh "${S3_ENDPOINT}/${BUCKET}/edge-commit" >> "$GITHUB_OUTPUT"
+      - if: steps.changed.outputs.e2e == 'true'
+        uses: ./.github/actions/packages-e2e
+
+  edge:
+    needs: [check, packages]
+    # workflow_dispatch can be fired from any branch.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # Holds the publishing secrets; GitHub gives them to jobs on main only.
+    environment: release
+    permissions:
+      contents: read
+      id-token: write     # cosign keyless: edge is signed like a release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # No cache: what is published is built from what go.sum verifies.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Log in to the registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: nologin
+          password: ${{ secrets.REGISTRY_SECRET_KEY }}
+
+      # The package version sorts above the release this build follows and below
+      # the next one; the binary reports edge-<sha>, which is what support asks for.
+      - name: Edge version
+        id: edge
+        run: |
+          last=$(curl -fsSL --proto '=https' "${S3_ENDPOINT}/${BUCKET}/version")
+          if ! echo "$last" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::the bucket's version marker does not hold X.Y.Z — the edge package version is built on it"
+            exit 1
+          fi
+          sha="${GITHUB_SHA:0:12}"
+          echo "package=${last}.edge.$(date -u +%Y%m%d%H%M%S).${sha}" >> "$GITHUB_OUTPUT"
+          echo "reported=edge-${sha}" >> "$GITHUB_OUTPUT"
+
+      # No signature over the checksums and no SBOM for a development build; the
+      # steps below build and sign the image.
+      - name: goreleaser snapshot (binaries + tarballs + .deb/.rpm)
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        env:
+          EDGE_PACKAGE_VERSION: ${{ steps.edge.outputs.package }}
+          AGENT_REPORTED_VERSION: ${{ steps.edge.outputs.reported }}
+        with:
+          version: v2.18.0
+          args: release --snapshot --clean --skip=docker,sign,sbom
+
+      # The layout Dockerfile.goreleaser expects; in a release goreleaser makes it.
+      - name: Image build context
+        run: |
+          for arch in amd64 arm64; do
+            mkdir -p "imgctx/linux/${arch}"
+            cp dist/agent_linux_${arch}*/hexcovery-agent "imgctx/linux/${arch}/hexcovery-agent"
+          done
+          cp LICENSE NOTICE THIRD_PARTY_NOTICES imgctx/
+
+      # Into the private staging namespace: a multi-platform build cannot be
+      # loaded into the local daemon, so it has to be somewhere to be scanned. It
+      # is copied to the public one below only if the scan passes.
+      - name: Build + push the image to staging
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: imgctx
+          file: Dockerfile.goreleaser
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: false
+          tags: ${{ env.STAGING_IMAGE }}:${{ github.sha }}
+
+      - name: Trivy scan (linux/amd64)
+        uses: ./.github/actions/trivy-image
+        with:
+          image: ${{ env.STAGING_IMAGE }}@${{ steps.build.outputs.digest }}
+          platform: linux/amd64
+
+      - name: Trivy scan (linux/arm64)
+        uses: ./.github/actions/trivy-image
+        with:
+          image: ${{ env.STAGING_IMAGE }}@${{ steps.build.outputs.digest }}
+          platform: linux/arm64
+
+      - name: Promote the image to the public registry
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          docker buildx imagetools create \
+            -t "${PUBLIC_IMAGE}:${GITHUB_SHA}" \
+            -t "${PUBLIC_IMAGE}:edge" \
+            "${STAGING_IMAGE}@${DIGEST}"
+          published=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "${PUBLIC_IMAGE}:${GITHUB_SHA}")
+          if [ "$published" != "$DIGEST" ]; then
+            echo "::error::promotion changed the digest ($DIGEST -> $published) — the scanned image is not the published one"
+            exit 1
+          fi
+
+      - name: Sign the published image
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: cosign sign --yes "${PUBLIC_IMAGE}@${DIGEST}"
+
+      - name: Upload the tarballs (edge/)
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.RELEASES_ACCESS_KEY }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.RELEASES_SECRET_KEY }}
+          AWS_DEFAULT_REGION: fr-par
+        run: |
+          # Staged in a directory of their own, so --delete removes everything
+          # else under edge/.
+          mkdir edge-upload
+          cp dist/hexcovery-agent_linux_*.tar.gz dist/checksums.txt edge-upload/
+          aws s3 sync edge-upload/ "s3://${BUCKET}/edge/" --endpoint-url "$S3_ENDPOINT" --delete
+
+      - name: Publish the edge APT and RPM repositories
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.RELEASES_ACCESS_KEY }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.RELEASES_SECRET_KEY }}
+          AWS_DEFAULT_REGION: fr-par
+          PKG_SIGNING_KEY: ${{ secrets.PKG_SIGNING_KEY }}
+          PKG_SIGNING_PASSPHRASE: ${{ secrets.PKG_SIGNING_PASSPHRASE }}
+          PKG_RESET_SUITE: ${{ inputs.reset_edge && 'edge' || '' }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq apt-utils createrepo-c rpm
+          sh deploy/packaging/publish-repo.sh edge dist "s3://${BUCKET}"
+
+      # Last, once edge is published: the next run compares its packaging with
+      # this commit (e2e-needed.sh). A run failing before here leaves the old
+      # marker, so the next one compares with what was really published.
+      - name: Record the published edge commit
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.RELEASES_ACCESS_KEY }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.RELEASES_SECRET_KEY }}
+          AWS_DEFAULT_REGION: fr-par
+        run: |
+          printf '%s\n' "$GITHUB_SHA" > "${RUNNER_TEMP}/edge-commit"
+          aws s3 cp "${RUNNER_TEMP}/edge-commit" "s3://${BUCKET}/edge-commit" --endpoint-url "$S3_ENDPOINT" --content-type text/plain

@@ -1,0 +1,137 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ include "hexcovery-agent.fullname" . }}
+  labels:
+    {{- include "hexcovery-agent.labels" . | nindent 4 }}
+    app.kubernetes.io/component: node-agent
+spec:
+  selector:
+    matchLabels:
+      {{- include "hexcovery-agent.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: node-agent
+  updateStrategy:
+    {{- toYaml .Values.updateStrategy | nindent 4 }}
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+      labels:
+        {{- include "hexcovery-agent.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: node-agent
+    spec:
+      serviceAccountName: {{ include "hexcovery-agent.serviceAccountName" . }}
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      {{- if .Values.hostAccess.hostNetwork }}
+      hostNetwork: true
+      {{- end }}
+      {{- if .Values.hostAccess.hostPID }}
+      hostPID: true
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+      - name: hexcovery-agent
+        image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+        imagePullPolicy: {{ .Values.image.pullPolicy }}
+        args:
+          - -config
+          - /etc/hexcovery-agent/config.yaml
+        env:
+          - name: HEXCOVERY_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: {{ include "hexcovery-agent.secretName" . }}
+                key: {{ include "hexcovery-agent.secretKey" . }}
+          - name: NODE_NAME
+            valueFrom:
+              fieldRef:
+                fieldPath: spec.nodeName
+          - name: HOST_IP
+            valueFrom:
+              fieldRef:
+                fieldPath: status.hostIP
+          - name: POD_NAMESPACE
+            valueFrom:
+              fieldRef:
+                fieldPath: metadata.namespace
+          - name: HEALTH_PORT
+            value: {{ include "hexcovery-agent.healthPort" . | quote }}
+        {{- include "hexcovery-agent.probes" . | nindent 8 }}
+        resources:
+          {{- toYaml .Values.resources | nindent 10 }}
+        volumeMounts:
+          - name: config
+            mountPath: /etc/hexcovery-agent
+            readOnly: true
+          {{- if include "hexcovery-agent.containerLogsEnabled" . }}
+          - name: varlogpods
+            mountPath: /var/log/pods
+            readOnly: true
+          {{- end }}
+          {{- if include "hexcovery-agent.hostMetricsEnabled" . }}
+          - name: hostproc
+            mountPath: /host/proc
+            readOnly: true
+          - name: hostsys
+            mountPath: /host/sys
+            readOnly: true
+          {{- end }}
+        securityContext:
+          {{- if include "hexcovery-agent.containerLogsEnabled" . }}
+          # Container-log collection tails the root-owned files under the hostPath
+          # /var/log/pods, so the agent runs as root to read them — the industry
+          # standard (Datadog, New Relic/Fluent Bit do the same). Root reads them via
+          # ownership, so NO capability is needed; the container stays hardened
+          # otherwise (all caps dropped, read-only rootfs, no privilege escalation,
+          # /var/log/pods mounted read-only). Disable logs.containerLogs to stay non-root.
+          runAsUser: 0
+          {{- else }}
+          # Metrics only: pin the distroless "nonroot" user numerically so
+          # runAsNonRoot can be verified.
+          runAsNonRoot: true
+          runAsUser: 65532
+          runAsGroup: 65532
+          {{- end }}
+          privileged: false
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          seccompProfile:
+            type: RuntimeDefault
+          capabilities:
+            drop:
+              - ALL
+            {{- if .Values.hostAccess.extraCapabilities }}
+            add:
+              {{- toYaml .Values.hostAccess.extraCapabilities | nindent 14 }}
+            {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "hexcovery-agent.fullname" . }}
+        {{- if include "hexcovery-agent.containerLogsEnabled" . }}
+        - name: varlogpods
+          hostPath:
+            path: /var/log/pods
+            # Directory, never DirectoryOrCreate: a node without it has no pod
+            # logs to read, and the agent must not create paths on the host.
+            type: Directory
+        {{- end }}
+        {{- if include "hexcovery-agent.hostMetricsEnabled" . }}
+        - name: hostproc
+          hostPath:
+            path: /proc
+            type: Directory
+        - name: hostsys
+          hostPath:
+            path: /sys
+            type: Directory
+        {{- end }}

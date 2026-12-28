@@ -1,0 +1,30 @@
+name: scan
+
+# A published image does not change, but what is known about it does: scan again
+# every week, for the vulnerabilities disclosed since it was built. The images
+# are public, so this needs no secret, and must stay so.
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: [latest, edge]
+        platform: [linux/amd64, linux/arm64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/trivy-image
+        with:
+          image: registry.hexcovery.com/hexcovery-agent/agent:${{ matrix.tag }}
+          platform: ${{ matrix.platform }}

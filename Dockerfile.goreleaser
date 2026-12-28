@@ -1,0 +1,17 @@
+# The published image: copies the binary goreleaser built for each platform.
+# (Dockerfile builds one from source.) distroless/static:nonroot already ships
+# CA certificates and zoneinfo, so nothing else to add.
+FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+# The binaries are laid out under <os>/<arch>/; buildx fills TARGETOS/TARGETARCH
+# so each platform copies its own.
+ARG TARGETOS
+ARG TARGETARCH
+COPY ${TARGETOS}/${TARGETARCH}/hexcovery-agent /usr/local/bin/hexcovery-agent
+# Placed in the build context by `extra_files` in .goreleaser.yaml. An image is a
+# binary redistribution like any other: our license and the attribution our
+# dependencies require travel with it.
+COPY LICENSE NOTICE THIRD_PARTY_NOTICES /usr/share/doc/hexcovery-agent/
+# Numeric, not `nonroot`: Kubernetes' runAsNonRoot check cannot resolve a name
+# against the image's passwd file.
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/hexcovery-agent"]

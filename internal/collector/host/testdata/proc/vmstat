@@ -1,0 +1,9 @@
+pgfault 5000000
+pgmajfault 1200
+pswpin 300
+pswpout 450
+pgscan_kswapd 100
+pgscan_direct 200
+pgsteal_kswapd 50
+pgsteal_direct 70
+nr_dirty 10

@@ -1,0 +1,89 @@
+{{- if .Values.clusterAgent.enabled -}}
+# The cluster agent: a single leader-elected Deployment that owns the cluster-wide
+# K8s API collection (all object collectors + the pod-DELETE watch), so those
+# aren't collected once per node by the DaemonSet. It runs non-root (no host
+# access — it only talks to the API server).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "hexcovery-agent.fullname" . }}-cluster
+  labels:
+    {{- include "hexcovery-agent.labels" . | nindent 4 }}
+    app.kubernetes.io/component: cluster-agent
+spec:
+  replicas: {{ .Values.clusterAgent.replicas }}
+  selector:
+    matchLabels:
+      {{- include "hexcovery-agent.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: cluster-agent
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap-cluster.yaml") . | sha256sum }}
+      labels:
+        {{- include "hexcovery-agent.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: cluster-agent
+    spec:
+      serviceAccountName: {{ include "hexcovery-agent.clusterServiceAccountName" . }}
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.clusterAgent.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+      - name: hexcovery-agent
+        image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+        imagePullPolicy: {{ .Values.image.pullPolicy }}
+        args:
+          - -config
+          - /etc/hexcovery-agent/config.yaml
+        env:
+          - name: HEXCOVERY_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: {{ include "hexcovery-agent.secretName" . }}
+                key: {{ include "hexcovery-agent.secretKey" . }}
+          # The Lease lives in this namespace; the pod name is the leader-election identity.
+          - name: POD_NAMESPACE
+            valueFrom:
+              fieldRef:
+                fieldPath: metadata.namespace
+          - name: POD_NAME
+            valueFrom:
+              fieldRef:
+                fieldPath: metadata.name
+          - name: HEALTH_PORT
+            value: {{ include "hexcovery-agent.healthPort" . | quote }}
+        {{- include "hexcovery-agent.probes" . | nindent 8 }}
+        resources:
+          {{- toYaml .Values.clusterAgent.resources | nindent 10 }}
+        volumeMounts:
+          - name: config
+            mountPath: /etc/hexcovery-agent
+            readOnly: true
+        securityContext:
+          # The distroless base runs as the named user "nonroot" (UID 65532);
+          # K8s can't verify a non-numeric user against runAsNonRoot, so pin the
+          # numeric UID/GID explicitly.
+          runAsNonRoot: true
+          runAsUser: 65532
+          runAsGroup: 65532
+          privileged: false
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          seccompProfile:
+            type: RuntimeDefault
+          capabilities:
+            drop:
+              - ALL
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "hexcovery-agent.fullname" . }}-cluster
+{{- end }}

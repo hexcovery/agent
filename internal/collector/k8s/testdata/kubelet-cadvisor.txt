@@ -1,0 +1,22 @@
+# HELP container_cpu_cfs_throttled_periods_total Number of throttled period intervals.
+# TYPE container_cpu_cfs_throttled_periods_total counter
+container_cpu_cfs_throttled_periods_total{container="",id="/kubepods.slice/kubepods-burstable.slice/kubepods-burstable-pod22222222_2222_4222_8222_222222222222.slice",image="",name="",namespace="shop",pod="worker-6d54548c55-64jwd"} 82 1767225606172
+container_cpu_cfs_throttled_periods_total{container="worker",id="/kubepods.slice/kubepods-burstable.slice/kubepods-burstable-pod22222222_2222_4222_8222_222222222222.slice/cri-containerd-b1.scope",image="registry.example.com/shop/worker:1.4.0",name="b1",namespace="shop",pod="worker-6d54548c55-64jwd"} 83 1767225609140
+# HELP container_cpu_cfs_throttled_seconds_total Total time duration the container has been throttled.
+# TYPE container_cpu_cfs_throttled_seconds_total counter
+container_cpu_cfs_throttled_seconds_total{container="",id="/kubepods.slice/kubepods-burstable.slice/kubepods-burstable-pod22222222_2222_4222_8222_222222222222.slice",image="",name="",namespace="shop",pod="worker-6d54548c55-64jwd"} 4.263345 1767225606172
+container_cpu_cfs_throttled_seconds_total{container="worker",id="/kubepods.slice/kubepods-burstable.slice/kubepods-burstable-pod22222222_2222_4222_8222_222222222222.slice/cri-containerd-b1.scope",image="registry.example.com/shop/worker:1.4.0",name="b1",namespace="shop",pod="worker-6d54548c55-64jwd"} 4.794566 1767225609140
+# HELP container_memory_cache Number of bytes of page cache memory.
+# TYPE container_memory_cache gauge
+container_memory_cache{container="",id="/kubepods.slice/kubepods-besteffort.slice/kubepods-besteffort-pod33333333_3333_4333_8333_333333333333.slice",image="",name="",namespace="kube-system",pod="csi-node-g9bl2"} 102400 1767225600491
+container_memory_cache{container="",id="/kubepods.slice/kubepods-besteffort.slice/kubepods-besteffort-pod33333333_3333_4333_8333_333333333333.slice/cri-containerd-c0.scope",image="registry.k8s.io/pause:3.10",name="c0",namespace="kube-system",pod="csi-node-g9bl2"} 16384 1767225608131
+container_memory_cache{container="",id="/kubepods.slice/kubepods-burstable.slice/kubepods-burstable-pod11111111_1111_4111_8111_111111111111.slice",image="",name="",namespace="shop",pod="web-76cc5d4c56-4frqv"} 3.21536e+07 1767225599727
+container_memory_cache{container="POD",id="/kubepods.slice/kubepods-burstable.slice/kubepods-burstable-pod11111111_1111_4111_8111_111111111111.slice/cri-containerd-a0.scope",image="registry.k8s.io/pause:3.10",name="a0",namespace="shop",pod="web-76cc5d4c56-4frqv"} 16384 1767225608845
+container_memory_cache{container="csi-node-driver-registrar",id="/kubepods.slice/kubepods-besteffort.slice/kubepods-besteffort-pod33333333_3333_4333_8333_333333333333.slice/cri-containerd-c1.scope",image="registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.17.0",name="c1",namespace="kube-system",pod="csi-node-g9bl2"} 32768 1767225604226
+container_memory_cache{container="csi-plugin",id="/kubepods.slice/kubepods-besteffort.slice/kubepods-besteffort-pod33333333_3333_4333_8333_333333333333.slice/cri-containerd-c2.scope",image="registry.example.com/csi-plugin:1.0.0",name="c2",namespace="kube-system",pod="csi-node-g9bl2"} 53248 1767225605177
+container_memory_cache{container="web",id="/kubepods.slice/kubepods-burstable.slice/kubepods-burstable-pod11111111_1111_4111_8111_111111111111.slice/cri-containerd-a1.scope",image="registry.example.com/shop/web:1.4.0",name="a1",namespace="shop",pod="web-76cc5d4c56-4frqv"} 5.85728e+06 1767225603168
+container_memory_cache{container="worker",id="/kubepods.slice/kubepods-burstable.slice/kubepods-burstable-pod22222222_2222_4222_8222_222222222222.slice/cri-containerd-b1.scope",image="registry.example.com/shop/worker:1.4.0",name="b1",namespace="shop",pod="worker-6d54548c55-64jwd"} 8.400896e+06 1767225609140
+# HELP container_memory_rss Size of RSS in bytes.
+# TYPE container_memory_rss gauge
+container_memory_rss{container="web",id="/kubepods.slice/kubepods-burstable.slice/kubepods-burstable-pod11111111_1111_4111_8111_111111111111.slice/cri-containerd-a1.scope",image="registry.example.com/shop/web:1.4.0",name="a1",namespace="shop",pod="web-76cc5d4c56-4frqv"} 4.0972288e+07 1767225603168
+container_memory_rss{container="worker",id="/kubepods.slice/kubepods-burstable.slice/kubepods-burstable-pod22222222_2222_4222_8222_222222222222.slice/cri-containerd-b1.scope",image="registry.example.com/shop/worker:1.4.0",name="b1",namespace="shop",pod="worker-6d54548c55-64jwd"} 102400 1767225609140

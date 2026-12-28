@@ -1,0 +1,93 @@
+version: "2"
+
+run:
+  timeout: 5m
+
+# Deliberately off (noise beats value):
+# - dupl: too many false positives on legitimate duplication
+# - goconst: nitpicky on short strings ("info", "ext4", etc.)
+# - mnd: magic numbers in syscalls/parsing are often legitimately inline
+
+linters:
+  default: none
+  enable:
+    - bodyclose
+    - dogsled
+    - errcheck
+    - funlen
+    - gochecknoinits
+    - gocritic
+    - gocyclo
+    - goprintffuncname
+    - gosec
+    - govet
+    - ineffassign
+    - lll
+    - misspell
+    - nakedret
+    - noctx
+    - nolintlint
+    - rowserrcheck
+    - staticcheck
+    - unconvert
+    - unparam
+    - unused
+    - whitespace
+  settings:
+    errcheck:
+      exclude-functions:
+        - (io.Closer).Close
+        - os.RemoveAll
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+    funlen:
+      lines: 100
+      statements: 50
+    gocritic:
+      enabled-tags:
+        - diagnostic
+        - opinionated
+        - performance
+        - style
+        # `experimental` removed — too noisy on stable code
+      disabled-checks:
+        - dupImport
+        - ifElseChain
+        - octalLiteral
+        - whyNoLint
+        - wrapperFunc
+        - unnamedResult       # named return values are a style preference
+    gocyclo:
+      min-complexity: 15
+    govet:
+      enable:
+        - shadow
+    lll:
+      line-length: 140
+    misspell:
+      locale: US
+    # gosec has no rule excluded here on purpose: a rule that does not apply is
+    # answered where it fires, by `internal/safeconv` for the integer
+    # conversions and by a motivated `//#nosec` for the rest. A global exclusion
+    # silences the next occurrence too, which is the one nobody looked at.
+  exclusions:
+    rules:
+      # Test files: cleanup/setup error returns, file inclusion warnings,
+      # net.Listen patterns are all common-and-fine in tests.
+      - path: _test\.go
+        linters:
+          - errcheck
+          - funlen
+          - gosec
+          - gocritic
+          - noctx
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/hexcovery/agent
