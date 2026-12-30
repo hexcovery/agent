@@ -36,10 +36,27 @@ func TestCollector(t *testing.T) {
 
 	// CPU percentages exist only from the second sample on; on an idle host
 	// they can be tiny, so only their sign is checked.
+	waitForCPUTime(t, col)
 	host2 := collectHost(t, col, sink, 2)
 	if host2.CpuUserPct == nil || *host2.CpuUserPct < 0 {
 		t.Errorf("CpuUserPct = %v, want >= 0", host2.CpuUserPct)
 	}
+}
+
+// waitForCPUTime returns once /proc/stat has moved since the last collection.
+// It counts in ticks of 10 ms: two collections within one have no percentages.
+func waitForCPUTime(t *testing.T, col *Collector) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		stat, err := col.fs.Stat()
+		if err != nil {
+			t.Fatalf("read /proc/stat: %v", err)
+		}
+		if _, ok := cpuPercentages(&col.prevCPU.CPUTotal, &stat.CPUTotal); ok {
+			return
+		}
+	}
+	t.Fatal("no CPU time passed in 5 s")
 }
 
 // collectHost runs one collection and returns the host metric of the latest
