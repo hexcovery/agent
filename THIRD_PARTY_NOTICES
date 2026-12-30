@@ -2210,7 +2210,7 @@ This product includes software developed at
 SoundCloud Ltd. (http://soundcloud.com/).
 
 ================================================================================
-github.com/prometheus/common v0.74.0
+github.com/prometheus/common v0.75.0
 Apache-2.0
 ================================================================================
 
@@ -2999,7 +2999,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ================================================================================
-golang.org/x/net v0.64.0
+golang.org/x/net v0.65.0
 BSD-3-Clause
 ================================================================================
 
@@ -3065,7 +3065,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-golang.org/x/sys/unix v0.50.0
+golang.org/x/sys/unix v0.51.0
 BSD-3-Clause
 ================================================================================
 
@@ -3098,7 +3098,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-golang.org/x/term v0.48.0
+golang.org/x/term v0.49.0
 BSD-3-Clause
 ================================================================================
 
@@ -3131,7 +3131,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-golang.org/x/text v0.44.0
+golang.org/x/text v0.45.0
 BSD-3-Clause
 ================================================================================
 
