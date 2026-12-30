@@ -325,17 +325,18 @@ func (j *JournaldTailer) readLoop(cmd *exec.Cmd, stdout io.ReadCloser) {
 		ran := time.Since(started)
 		j.dropRejectedCursor(ran)
 
-		if cmd != nil {
-			// A stream that ends usually says why on stderr — a rejected cursor
-			// after a journal rotation is the common one, and without this the
-			// restart looks spontaneous.
-			slog.Warn("journald: journalctl stream ended, restarting",
-				"delay", delay, "reason", j.lastStderr())
-		}
 		select {
 		case <-j.ctx.Done():
 			return
 		case <-time.After(delay):
+		}
+		if cmd != nil {
+			// A stream that ends usually says why on stderr — a rejected cursor
+			// after a journal rotation is the common one, and without this the
+			// restart looks spontaneous. Said only after the wait: systemd stops
+			// journalctl together with the agent, and that is not a failure.
+			slog.Warn("journald: journalctl stream ended, restarting",
+				"waited", delay, "reason", j.lastStderr())
 		}
 		delay = nextRestartDelay(delay, ran)
 

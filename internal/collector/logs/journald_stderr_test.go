@@ -3,8 +3,13 @@ package logs
 import (
 	"bytes"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/hexcovery/agent/internal/collector/procout"
 )
@@ -58,6 +63,32 @@ func TestAComplaintCannotForgeALogLine(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), "\\\"forged\\\"") && !strings.Contains(buf.String(), "reason=") {
 		t.Errorf("the complaint was not carried as a quoted attribute: %s", buf.String())
+	}
+}
+
+// systemd stops the agent and its journalctl together, so journalctl can end
+// just before the agent is told to stop.
+func TestJournalctlEndingWithTheAgentIsNotReported(t *testing.T) {
+	bin := t.TempDir()
+	script := "#!/bin/sh\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(bin, "journalctl"), []byte(script), 0o755); err != nil { // #nosec G306 -- it has to be executable
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	var buf bytes.Buffer
+	restore := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	defer slog.SetDefault(restore)
+
+	tailer := NewJournaldTailer(&mockSink{}, uuid.New(), "test-host", nil, nil)
+	if err := tailer.Start(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(minRestartDelay / 2)
+	tailer.Stop()
+
+	if out := buf.String(); strings.Contains(out, "stream ended") {
+		t.Errorf("a normal stop was reported as a failure of journalctl: %s", out)
 	}
 }
 
