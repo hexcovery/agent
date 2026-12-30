@@ -27,9 +27,9 @@ var ErrLostLeadership = errors.New("cluster agent: lost leadership")
 const clusterLeaseName = "hexcovery-agent-cluster"
 
 // ClusterAgent runs the cluster-scoped K8s collection on a single leader-elected
-// agent (Datadog Cluster Agent style): it owns the K8s API watches so cluster-wide
-// objects aren't collected once per node, and it watches pod DELETEs to emit an
-// authoritative terminal sample.
+// agent: it owns the K8s API watches so cluster-wide objects aren't collected
+// once per node, and it watches pod DELETEs to emit an authoritative terminal
+// sample.
 type ClusterAgent struct {
 	client       *Client
 	namespace    string // where the leader-election Lease lives (the agent's own namespace)

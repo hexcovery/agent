@@ -23,9 +23,8 @@ type kubeletReader interface {
 
 // NodeLocalCollector is the DaemonSet's K8s collection: its own node, and the
 // pods and containers scheduled on it with the volumes they mount, from the Node
-// object, the node's pods and the local kubelet (the Datadog and New Relic
-// shape). It is the only producer of k8s_node, k8s_volume and, for scheduled
-// pods, of k8s_pod and k8s_container.
+// object, the node's pods and the local kubelet. It is the only producer of
+// k8s_node, k8s_volume and, for scheduled pods, of k8s_pod and k8s_container.
 type NodeLocalCollector struct {
 	client   *Client
 	sink     collector.Sink

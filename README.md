@@ -46,7 +46,7 @@ verification fails. With it off, the DaemonSet sends its ServiceAccount token to
 answers on the node's kubelet port without checking who it is: leave it on wherever the
 certificates verify.
 
-The chart installs **two workloads**. A **DaemonSet** (`role: node`) reports its node, the pods scheduled on it and their containers — from the Node object and its kubelet's `/stats/summary` and `/metrics/cadvisor`, the way Datadog and New Relic do — plus the node's host metrics, container logs and the pod log enricher. A single leader-elected **cluster-agent Deployment** (`role: cluster`, `clusterAgent.enabled`, default on) owns the cluster-wide objects (namespaces, workloads, jobs, cronjobs, HPAs, PVCs, events) and the pods no node has taken yet, so each pod has one producer at a time. Pod DELETEs yield an authoritative `Terminated` status. The two run under **separate ServiceAccounts**: the DaemonSet's reads the pods, its node, and its kubelet's stats and metrics (`nodes/stats`, `nodes/metrics` — never `nodes/proxy`); the cluster agent's holds the cluster-wide reads — with list/watch on nodes to report a node deleted from the cluster, which closes its "not reporting" alerts, and to read the nodes' allocatable for the namespaces' percentages — plus a namespaced Role for the `coordination.k8s.io/Lease` it uses for leader election (all created with `rbac.create`). Neither can read secrets, pod logs through the API, or exec into pods. **Keep `clusterAgent.enabled=true` on K8s** — with it off, cluster-wide object metrics aren't collected at all. On upgrade, Helm rolls out the Deployment alongside the DaemonSet; a brief overlap during the roll is harmless.
+The chart installs **two workloads**. A **DaemonSet** (`role: node`) reports its node, the pods scheduled on it and their containers — from the Node object and its kubelet's `/stats/summary` and `/metrics/cadvisor` — plus the node's host metrics, container logs and the pod log enricher. A single leader-elected **cluster-agent Deployment** (`role: cluster`, `clusterAgent.enabled`, default on) owns the cluster-wide objects (namespaces, workloads, jobs, cronjobs, HPAs, PVCs, events) and the pods no node has taken yet, so each pod has one producer at a time. Pod DELETEs yield an authoritative `Terminated` status. The two run under **separate ServiceAccounts**: the DaemonSet's reads the pods, its node, and its kubelet's stats and metrics (`nodes/stats`, `nodes/metrics` — never `nodes/proxy`); the cluster agent's holds the cluster-wide reads — with list/watch on nodes to report a node deleted from the cluster, which closes its "not reporting" alerts, and to read the nodes' allocatable for the namespaces' percentages — plus a namespaced Role for the `coordination.k8s.io/Lease` it uses for leader election (all created with `rbac.create`). Neither can read secrets, pod logs through the API, or exec into pods. **Keep `clusterAgent.enabled=true` on K8s** — with it off, cluster-wide object metrics aren't collected at all. On upgrade, Helm rolls out the Deployment alongside the DaemonSet; a brief overlap during the roll is harmless.
 
 ### Linux Daemon (systemd)
 
@@ -159,29 +159,13 @@ collectors:
 
 Both stay silent where the source is absent (no smartctl, no `/proc/mdstat`) and warn once where it is present but unreadable — a permissions problem must not look like a host without the hardware. Surfaced on the dashboard Host detail (Disk health / Software RAID panels) and alertable in OQL (e.g. `SELECT min(available_spare) FROM smart`, `SELECT max(degraded) FROM raid`).
 
-## Data volume & tuning
+## What is collected by default
 
-> **⚠️ Warning — the agent ships RICH defaults by design.**
-> The defaults live in the **binary**, so any install — including the one-line installer — gets them with no config: high resolution (host/network every 5s, disk/filesystem/process every 10s), **every process** (`mode: all`), and logs (journald all-units + common `/var/log` files + auto-detected service logs, all unattributed) on host profiles. The three log groups are independent additive toggles (`logs.system_defaults`, `logs.service_defaults`, `logs.journald.all_units`); your own `logs.paths`/`journald.units` are added on top, attributing specific logs without dropping the rest. This maximizes the legitimate signal your dashboards, alerts, and investigations have to work with — but it also ingests more data than minimal collection.
+> The defaults live in the **binary**, so any install — including the one-line installer — gets them with no config: high resolution (host/network every 5s, disk/filesystem/process every 10s), **every process** (`mode: all`), and logs (journald all-units + common `/var/log` files + auto-detected service logs, all unattributed) on host profiles. The three log groups are independent additive toggles (`logs.system_defaults`, `logs.service_defaults`, `logs.journald.all_units`); your own `logs.paths`/`journald.units` are added on top, attributing specific logs without dropping the rest. These are the settings Hexcovery is designed and tested for: they are what your dashboards, alerts and investigations work with. The settings that change them, and what is lost with each, are on [docs.hexcovery.com](https://docs.hexcovery.com/data-collection/agent-configuration/#data-volume-tuning).
 >
-> The package also writes a **rich, self-documented `/etc/hexcovery-agent/config.yaml`** on a first install (a copy of `config.example.yaml`, shipped as `config.yaml.default`, defaults shown as comments) — a documented surface to read and tune. Upgrades never touch it.
+> The package also writes a **rich, self-documented `/etc/hexcovery-agent/config.yaml`** on a first install (a copy of `config.example.yaml`, shipped as `config.yaml.default`, defaults shown as comments) — a documented surface to read and edit. Upgrades never touch it.
 >
 > The shipped systemd unit grants **`CAP_DAC_READ_SEARCH` by default** so the process collector reports complete per-process I/O for every process. Trade-off: the agent can read any file's contents (a read-only DAC bypass), bounded to the dedicated non-root user with no write access, no `/home`, no ptrace-attach, no device access, a `@system-service` syscall filter and the rest of the systemd sandbox (`ProtectKernel*`, `RestrictNamespaces`, `MemoryDenyWriteExecute`, …).
->
-> **Lowering frequency or disabling collectors DEGRADES product features.** Coarser intervals reduce metric resolution and alert accuracy; trimming `mode: all` → `mode: top` hides the long tail of processes; dropping log paths/units removes log visibility from the Logs page. Tune deliberately, not reflexively.
-
-### Dial-down knobs
-
-If you must reduce volume, these are the levers (each trades a feature for bytes):
-
-| Knob | How | What you lose |
-|------|-----|---------------|
-| Per-collector `interval` | `collectors.<name>.interval: 30s` | Metric resolution + alert responsiveness |
-| Disable a collector | `collectors.<name>.enabled: false` | That collector's signal entirely |
-| Process `mode` | `collectors.process.mode: top` + `top_n: 25` | Visibility of all but the busiest N processes |
-| Disable system file logs | `logs.system_defaults: false` | The common `/var/log` files |
-| Disable service auto-detect | `logs.service_defaults: false` | Auto-detected nginx/postgres/… logs |
-| Disable / filter journald | `logs.journald.all_units: false` (then list `units` to keep only those) | All but the listed units' logs |
 
 ### Volume estimation
 
@@ -206,9 +190,8 @@ measure your own hosts for a week.
 | SMART | 5m | one per physical device | **no** |
 | RAID | 60s | one per mdadm array | **no** |
 
-**Process dominates**, by a wide margin and on every host: it is the only collector whose
-row count scales with what the machine is doing rather than with what it has. If you are
-trimming anything, trim that first — `mode: top` with a `top_n` you choose.
+Process is usually the largest: it is the only collector whose row count scales with what the
+machine is doing rather than with what it has.
 
 #### Kubernetes metrics (per cluster)
 
@@ -223,19 +206,16 @@ happen rather than scraped.
 | Event | cluster event rate (streaming) |
 
 Pods and containers are almost always the largest two, and they are the ones that grow when
-the cluster does. Raising `collectors.kubernetes.interval` scales the whole group down
-proportionally. The nodes' host metrics (`hostMetrics`) add the per-host rows above, one
+the cluster does. The nodes' host metrics (`hostMetrics`) add the per-host rows above, one
 host per node.
 
 #### Logs (per host or pod)
 
-Log volume is your applications' verbosity, not ours: it is the one number nothing on our
-side predicts, and it is routinely larger than every metric collector combined.
+Log volume depends on what your applications write.
 
-**There is no sampling or filtering in the agent.** The levers are the three default
-groups, and which paths and units you list — see [Dial-down knobs](#dial-down-knobs). A
-file log line longer than 256 KiB is truncated to that size and flagged with
-`log.truncated=true`; the rest of the line is discarded.
+**There is no sampling or filtering in the agent**: it collects the three default groups, plus
+the paths and units you list. A file log line longer than 256 KiB is truncated to that size and
+flagged with `log.truncated=true`; the rest of the line is discarded.
 
 ## Deployment
 
@@ -276,7 +256,6 @@ server:
 
 collectors:
   kubernetes:
-    interval: 60s          # collect less frequently
     namespace: production  # limit object collection to one namespace
     metadata:
       label_allow: [app.kubernetes.io/, team]
@@ -417,7 +396,7 @@ The DaemonSet is configured with minimal host access:
 - **`SYS_PTRACE` not granted**: not needed for log collection (`extraCapabilities` can still add it — these are chart defaults, not removed features)
 - **Read-only mounts**: `/var/log/pods` (not `/var/log`), and with `hostMetrics` the node's `/proc` and `/sys` at `/host/proc` and `/host/sys` — never the host's root filesystem
 - **The kubelet through RBAC, not a mount**: `nodes/stats` and `nodes/metrics` on the authenticated port; `nodes/proxy` is not granted
-- **Runs as root** (`runAsUser: 0`) **when container-log collection is enabled** — to read the root-owned CRI log files under `/var/log/pods`. This is the industry standard (Datadog, New Relic/Fluent Bit tail `/var/log/pods` as root); the Kubernetes API (`GetLogs`) alternative was rejected because it loads the API server and doesn't scale. Root reads the files via ownership, so **no Linux capability is added** — the container keeps `capabilities.drop: [ALL]`, `readOnlyRootFilesystem`, `allowPrivilegeEscalation: false`, and the read-only `/var/log/pods` mount. Disable `logs.containerLogs` to keep the agent non-root (metrics only).
+- **Runs as root** (`runAsUser: 0`) **when container-log collection is enabled** — to read the root-owned CRI log files under `/var/log/pods`. Reading them through the Kubernetes API (`GetLogs`) instead would load the API server and does not scale. Root reads the files via ownership, so **no Linux capability is added** — the container keeps `capabilities.drop: [ALL]`, `readOnlyRootFilesystem`, `allowPrivilegeEscalation: false`, and the read-only `/var/log/pods` mount. Disable `logs.containerLogs` to keep the agent non-root (metrics only).
 
 - **One port, for Kubernetes' probes**: `/live` and `/ready` on `healthPort` (5317), answered with a status and nothing collected. On a Linux host the agent opens no port
 
@@ -434,8 +413,7 @@ Container logs are read directly from the CRI log files in `/var/log/pods/`.
 - ✅ TLS enabled by default
 - ✅ Read-only root filesystem, all capabilities dropped, no privilege escalation
 - ⚠️ **The K8s DaemonSet runs as root by default.** Container logs are root-owned files
-  under `/var/log/pods`, and reading them is what the DaemonSet is for; every agent that
-  collects container logs does this (Datadog, New Relic, Fluent Bit). **No capability is
+  under `/var/log/pods`, and the DaemonSet reads them from there. **No capability is
   added** — root reads them through ownership — and the rest of the hardening stays on.
   Set `logs.containerLogs.enabled=false` and the DaemonSet pins itself to `runAsNonRoot`
   with UID 65532, collecting metrics only.
@@ -466,15 +444,7 @@ The agent holds no on-disk buffer. The export queue is bounded twice — 1000 me
 
 The garbage collector is also told the process's cgroup memory limit, so it collects harder as it approaches instead of letting the heap double and being killed. Set `GOMEMLIMIT` yourself to override that.
 
-The rest is the per-read log batches (500 lines or 1 MiB) and the 256 KiB line cap. If usage still grows:
-
-```bash
-# Disable expensive collectors
-# - process.mode: top (instead of all)
-# - Increase intervals for disk/filesystem
-
-# Check for log collection on high-volume paths
-```
+The rest is the per-read log batches (500 lines or 1 MiB) and the 256 KiB line cap. A host that runs very many processes can need more than the default [limit](#resource-limits): raise `MemoryMax` with `systemctl edit hexcovery-agent`, or `resources.limits.memory` in the chart.
 
 ### Missing Kubernetes metrics
 
@@ -538,29 +508,6 @@ systemctl status hexcovery-agent
 
 Do not run the binary by hand to test a config: it would not see `/etc/hexcovery-agent/environment` (systemd reads that, not your shell), so it fails on a missing API key even when the file is perfect — and if it got past that, it would start a second agent shipping duplicate data alongside the real one.
 
-### Running a development build
-
-Support may ask you to run a build from the tip of development rather than a release —
-usually to confirm a fix before it ships. These are built on every change, are not release
-tested, and carry no support commitment of their own; **install one only when asked, and
-move back to a release afterwards.**
-
-```bash
-# host: VERSION=edge switches the repository to its edge suite; going back is
-# Suites: stable in the repository file, then installing the release by number
-VERSION=edge sh -c "$(curl -fsSL https://get.hexcovery.com/agent)"
-
-# kubernetes: pin the exact commit you were given, not the moving `edge` tag
-helm upgrade hexcovery-agent oci://registry.hexcovery.com/hexcovery-agent/charts/agent \
-  --namespace hexcovery --reuse-values --set image.tag=<commit-sha>
-# …or, when asked for the latest one:
-#   --set image.tag="$(curl -fsSL https://download.hexcovery.com/agent/edge-commit)"
-```
-
-There is no development build of the chart — only of the image and the host binaries — so
-`--set image.tag` on the released chart is the way to pin one. Going back is the plain
-install command from [Quick Start](#quick-start).
-
 ## Performance
 
 ### Resource limits
@@ -572,12 +519,7 @@ What the agent uses depends on what the host runs. These are the limits **enforc
 | Linux host | `MemoryMax=512M` in the systemd unit | the kernel OOM-kills the agent; systemd restarts it |
 | Kubernetes | requests 100m / 128Mi, limits 500m / 512Mi (both workloads) | CPU throttling, then an OOMKill at the memory limit |
 
-Process collection with `mode: all` on a busy host is the realistic way to meet the memory
-ceiling. If the agent is being restarted for memory, that is the first dial.
-
-### Optimization Tips
-
-The agent ships rich defaults on purpose — read [Data volume & tuning](#data-volume--tuning) before turning anything down, since each knob trades a product feature for bytes. In short: raise per-collector `interval`s, switch process to `mode: top`, trim `logs.paths`/`logs.journald`, and on K8s set `kubernetes.namespace` to limit scope.
+If the agent is being restarted for memory, see [High memory usage](#high-memory-usage).
 
 ## Building and checking it yourself
 

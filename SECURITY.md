@@ -53,6 +53,3 @@ cosign verify-blob checksums.txt --bundle checksums.txt.sigstore.json \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 sha256sum --check --ignore-missing checksums.txt
 ```
-
-Of a development build (`edge`), the image is signed by `edge.yml` instead of `release.yml`, the
-packages by the package key; its tarballs are not signed.

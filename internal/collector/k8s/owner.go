@@ -26,9 +26,8 @@ const (
 // workloadFromOwner resolves a pod's top-level workload from its owner
 // reference and the controllers' naming rules, without reading the ReplicaSet
 // or Job: a Deployment names its ReplicaSets <deployment>-<hash>, a CronJob its
-// Jobs <cronjob>-<scheduled minute>. Datadog's ResolvePodRootOwner and New
-// Relic's deploymentNameBasedOnCreator do the same, so the node agent needs no
-// read on ReplicaSets or Jobs.
+// Jobs <cronjob>-<scheduled minute>. So the node agent needs no read on
+// ReplicaSets or Jobs.
 func workloadFromOwner(pod *corev1.Pod) (kind, name string) {
 	owner := ownerOf(pod)
 	if owner == nil {

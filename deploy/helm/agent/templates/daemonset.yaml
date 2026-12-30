@@ -88,8 +88,7 @@ spec:
         securityContext:
           {{- if include "hexcovery-agent.containerLogsEnabled" . }}
           # Container-log collection tails the root-owned files under the hostPath
-          # /var/log/pods, so the agent runs as root to read them — the industry
-          # standard (Datadog, New Relic/Fluent Bit do the same). Root reads them via
+          # /var/log/pods, so the agent runs as root to read them. Root reads them via
           # ownership, so NO capability is needed; the container stays hardened
           # otherwise (all caps dropped, read-only rootfs, no privilege escalation,
           # /var/log/pods mounted read-only). Disable logs.containerLogs to stay non-root.

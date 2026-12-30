@@ -106,8 +106,7 @@ func persistID(path string, id uuid.UUID) {
 // ClusterID returns the cluster identity for a Kubernetes deployment.
 //
 // Uses the UID of the kube-system namespace, which is set when the cluster is
-// initialized and immutable for its life — the de-facto cluster identifier
-// used by upstream tools (Istio, Datadog, Prometheus operator, …).
+// initialized and immutable for its life — the de-facto cluster identifier.
 //
 // No fallback: a node reported under any other id would be a second host, so the
 // caller should treat this error as fatal and let the pod be restarted.

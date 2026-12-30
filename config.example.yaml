@@ -1,10 +1,10 @@
 # Hexcovery Agent — reference configuration.
 # Full docs: https://docs.hexcovery.com/data-collection/agent-configuration/
 #
-# The agent ships RICH defaults baked into the BINARY (high-resolution intervals,
-# all processes, system logs). This file is the documented reference: the values
-# shown as comments are the built-in defaults — uncomment one only to OVERRIDE it.
-# So a near-empty config already collects richly; you edit here to TRIM or ATTRIBUTE.
+# The defaults are in the BINARY (high-resolution intervals, all processes, system
+# logs), so a near-empty config already collects all of it. This file is the
+# documented reference: the values shown as comments are the built-in defaults —
+# uncomment one only to OVERRIDE it, and add your logs to attribute them to a service.
 #
 # A key the agent does not know STOPS IT AT STARTUP, naming the key and its line,
 # so a misspelling fails loudly here rather than silently doing nothing and
@@ -45,8 +45,7 @@ profile: linux
 # Collection intervals. The binary already runs each collector at the cadence its
 # data deserves, and those cadences are what the product is tuned around.
 # `interval:` below is NOT one of them: it is a single value that REPLACES all of
-# them at once, so writing it lowers resolution rather than confirming it. Reach
-# for it only to deliberately turn the whole agent down.
+# them at once, so writing it lowers resolution rather than confirming it.
 # ============================================================================
 # interval: 30s            # replaces every built-in cadence with this one
 

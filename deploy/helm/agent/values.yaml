@@ -75,7 +75,7 @@ collectors:
   process:
     enabled: false
     interval: 10s
-    mode: all  # all processes (default); set "top" + top_n to trim volume
+    mode: all  # all processes (default); "top" + top_n: only the busiest N by CPU/mem
 
   # Kubernetes metrics (enabled by default). Each DaemonSet pod reports its node
   # and the pods scheduled on it; the cluster agent reports the cluster-wide
@@ -153,9 +153,9 @@ logs:
   # via the log enricher, not from chart values — see the Pod Log Enricher.
   # Container logs (tailed from the hostPath /var/log/pods, read-only mount).
   # ENABLING THIS RUNS THE DAEMONSET AS ROOT (runAsUser: 0) so it can read the
-  # root-owned pod log files — the industry standard (Datadog, New Relic/Fluent Bit
-  # do the same). It stays hardened otherwise (all caps dropped, read-only rootfs,
-  # no privilege escalation). Set enabled: false to keep the agent non-root (no pod logs).
+  # root-owned pod log files. It stays hardened otherwise (all caps dropped,
+  # read-only rootfs, no privilege escalation). Set enabled: false to keep the
+  # agent non-root (no pod logs).
   containerLogs:
     enabled: true
     # Must resolve to regular files: the tailer refuses symlinks. That is what
