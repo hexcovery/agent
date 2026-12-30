@@ -12,7 +12,7 @@
 set -eu
 
 # What the e2e exercises. deploy/release_test.go checks that each path exists.
-PACKAGING="deploy/packaging deploy/install.sh deploy/systemd .goreleaser.yaml config.example.yaml .github/workflows/edge.yml .github/workflows/release.yml .github/actions/packages-e2e"
+PACKAGING="deploy/packaging deploy/install.sh deploy/systemd .goreleaser.yaml config.example.yaml .github/workflows/edge.yml .github/workflows/release.yml .github/actions/packages-e2e .github/actions/tool"
 
 needed() { echo "e2e-needed: $*" >&2; echo "e2e=true"; exit 0; }
 

@@ -119,26 +119,21 @@ jobs:
           go-version-file: go.mod
           cache: false
 
-      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      # No QEMU: Dockerfile.goreleaser only copies files, so nothing of the other
+      # platform runs here.
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      # It installs the cosign its own release names: 3, whose signatures are
-      # checked with the commands of SECURITY.md.
+      # It installs the cosign its own release names, and holds its checksum: 3,
+      # whose signatures are checked with the commands of SECURITY.md.
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-      - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
-
-      # The helm the chart tests rendered with, not the runner's own.
-      - name: Read the pinned helm version
-        id: tools
-        run: |
-          version=$(awk '$1 == "HELM_VERSION" { print $3; exit }' Makefile)
-          if [ -z "$version" ]; then
-            echo "::error::HELM_VERSION is not set in the Makefile"
-            exit 1
-          fi
-          echo "helm=${version}" >> "$GITHUB_OUTPUT"
-      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      - uses: ./.github/actions/tool
         with:
-          version: ${{ steps.tools.outputs.helm }}
+          name: goreleaser
+      - uses: ./.github/actions/tool
+        with:
+          name: syft
+      - uses: ./.github/actions/tool
+        with:
+          name: helm
 
       - name: Log in to the registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -148,12 +143,9 @@ jobs:
           password: ${{ secrets.REGISTRY_SECRET_KEY }}
 
       - name: goreleaser (build + packages + staging image + sign checksums + SBOM)
-        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         env:
           GORELEASER_CURRENT_TAG: v${{ inputs.version }}
-        with:
-          version: v2.18.0
-          args: release --clean
+        run: goreleaser release --clean
 
       # goreleaser pushed into the private staging namespace: nothing before the
       # promotion below is reachable by anybody else.

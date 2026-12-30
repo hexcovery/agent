@@ -12,11 +12,9 @@ runs:
       with:
         go-version-file: go.mod
 
-    # Same version as the publishing workflows: these are the packages that ship.
-    - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+    - uses: ./.github/actions/tool
       with:
-        version: v2.18.0
-        install-only: true
+        name: goreleaser
 
     - name: package e2e
       shell: bash

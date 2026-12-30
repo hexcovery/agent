@@ -1,0 +1,69 @@
+name: tool
+description: >-
+  Install a tool the workflows download, at the version and checksum written
+  here. A checksum fetched beside the file proves nothing about who put it there.
+
+inputs:
+  name:
+    description: goreleaser, helm, shellcheck, syft or trivy.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # To bump one: check the vendor's signature on the new release, then change
+    # version and sha256 together. Dependabot does not see them.
+    - name: Install ${{ inputs.name }}
+      shell: bash
+      env:
+        TOOL: ${{ inputs.name }}
+      run: |
+        case "$TOOL" in
+          goreleaser)
+            version=2.18.0
+            sha256=41cdf49b653784b03a08013dd99e382cd5d463049e915c2d818eaed182ae6197
+            url="https://github.com/goreleaser/goreleaser/releases/download/v${version}/goreleaser_Linux_x86_64.tar.gz"
+            member=goreleaser
+            ;;
+          # The chart tests render with it, and helm 3 and 4 do not render
+          # byte-identically. 3 is the stricter test: a chart that renders on 3
+          # renders on 4, not the other way round.
+          helm)
+            version=3.22.1
+            sha256=896cf63684a42a723d61c980369d6e588330927deb13676ca0d85006dd6da0ea
+            url="https://get.helm.sh/helm-v${version}-linux-amd64.tar.gz"
+            member=linux-amd64/helm
+            ;;
+          shellcheck)
+            version=0.11.0
+            sha256=8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
+            url="https://github.com/koalaman/shellcheck/releases/download/v${version}/shellcheck-v${version}.linux.x86_64.tar.xz"
+            member="shellcheck-v${version}/shellcheck"
+            ;;
+          syft)
+            version=1.57.2
+            sha256=ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b
+            url="https://github.com/anchore/syft/releases/download/v${version}/syft_${version}_linux_amd64.tar.gz"
+            member=syft
+            ;;
+          trivy)
+            version=0.76.2
+            sha256=bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
+            url="https://github.com/aquasecurity/trivy/releases/download/v${version}/trivy_${version}_Linux-64bit.tar.gz"
+            member=trivy
+            ;;
+          *)
+            echo "::error::'${TOOL}' is not one of the tools .github/actions/tool pins"
+            exit 1
+            ;;
+        esac
+        dir=$(mktemp -d "${RUNNER_TEMP}/tool.XXXXXX")
+        curl -sSfL --proto '=https' --retry 3 -o "${dir}/archive" "$url"
+        if ! echo "${sha256}  ${dir}/archive" | sha256sum --check --quiet; then
+          echo "::error::${url} is not the file whose checksum is pinned in .github/actions/tool"
+          exit 1
+        fi
+        tar -xf "${dir}/archive" -C "$dir" "$member"
+        # Before the runner's own copy on PATH, where it has one.
+        sudo install -m 0755 "${dir}/${member}" "/usr/local/bin/${TOOL}"
+        rm -rf "$dir"

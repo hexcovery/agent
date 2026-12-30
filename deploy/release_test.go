@@ -3,6 +3,7 @@ package deploy
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -154,6 +155,16 @@ func TestImageIsScannedBeforeItIsPublishedAndSigned(t *testing.T) {
 		}
 		if sign < promote || sign < 0 {
 			t.Errorf("%s: the image must be signed after its promotion, or the signature is on the staging copy", workflow)
+		}
+	}
+}
+
+func TestPublishingChecksWhoCanPullWhat(t *testing.T) {
+	for workflow := range publishers {
+		job := publishingJob(t, workflow)
+		assert := stepIndex(job, "Assert the public registry is public and the staging one is not")
+		if assert < 0 || !strings.Contains(job.Steps[assert].Run, "private=${STAGING_IMAGE}:") {
+			t.Errorf("%s: nothing checks that images not scanned yet are private", workflow)
 		}
 	}
 }
@@ -372,6 +383,35 @@ func TestActionsArePinnedAndCheckoutKeepsNoToken(t *testing.T) {
 				t.Errorf("%s: a checkout keeps its token in .git/config", path)
 			}
 		}
+	}
+}
+
+// What the workflows download runs beside the publishing secrets. The tool
+// action holds the checksum of each; these actions fetch the same tools, or an
+// image run with every privilege, and trust what the download site says.
+func TestDownloadedToolsHaveTheirChecksumHere(t *testing.T) {
+	const pins = "../.github/actions/tool/action.yml"
+	paths, err := filepath.Glob("../.github/actions/*/action.yml")
+	if err != nil || len(paths) == 0 {
+		t.Fatalf("no composite actions found: %v", err)
+	}
+	for _, path := range append(paths, allWorkflows(t)...) {
+		content := readFile(t, path)
+		for _, action := range []string{"goreleaser/goreleaser-action", "azure/setup-helm", "anchore/sbom-action", "docker/setup-qemu-action"} {
+			if strings.Contains(content, "uses: "+action) {
+				t.Errorf("%s: %s downloads a program with no checksum of ours: use .github/actions/tool", path, action)
+			}
+		}
+		if path != pins && strings.Contains(content, "releases/download/") {
+			t.Errorf("%s downloads a release file itself: add it to .github/actions/tool", path)
+		}
+	}
+
+	pinned := readFile(t, pins)
+	urls := strings.Count(pinned, " url=")
+	sums := regexp.MustCompile(`(?m)^\s+sha256=[0-9a-f]{64}$`).FindAllString(pinned, -1)
+	if urls == 0 || len(sums) != urls || !strings.Contains(pinned, "sha256sum --check") {
+		t.Errorf("%s: %d downloads and %d checksums, want one each, and checked", pins, urls, len(sums))
 	}
 }
 

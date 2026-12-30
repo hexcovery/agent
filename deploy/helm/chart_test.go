@@ -25,11 +25,11 @@ func helmTemplate(t *testing.T, extraArgs ...string) ([]byte, error) {
 	// helm is what these tests interrogate — they assert on what it renders —
 	// so without it there is nothing to check and every test below would pass
 	// by evaporating. A developer without helm can still work; CI cannot, or
-	// dropping azure/setup-helm from a workflow would silently take the chart's
+	// dropping helm from the checks action would silently take the chart's
 	// security invariants with it and leave the run green.
 	if _, err := exec.LookPath("helm"); err != nil {
 		if os.Getenv("CI") != "" {
-			t.Fatal("helm is not installed, so the chart invariants cannot be checked (the workflow installs it with azure/setup-helm)")
+			t.Fatal("helm is not installed, so the chart invariants cannot be checked (.github/actions/checks installs it)")
 		}
 		t.Skip("helm is not installed: the chart tests need it (brew install helm)")
 	}

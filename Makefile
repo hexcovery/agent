@@ -27,12 +27,8 @@ GO_LICENSES_VERSION     := v1.6.0
 GOLANGCI_LINT_VERSION   := v2.15.0
 GOVULNCHECK_VERSION     := v1.10.0
 GITLEAKS_VERSION        := v8.30.1
-# helm is not a Go tool and install-tools does not fetch it, but the chart tests
-# render with whatever is on PATH, so CI reads this: helm 3 and 4 do not render
-# byte-identically. Pinned to the 3.x line, which is both what most installations
-# run and the stricter test — a chart that renders on 3 renders on 4, not the
-# other way round.
-HELM_VERSION            := v3.22.1
+# The tools that are not Go modules (helm, shellcheck, goreleaser) are pinned in
+# .github/actions/tool; install-tools does not fetch them.
 
 # Target OS/Arch. Defaults to the host's go env so a local `make build`
 # on macOS produces a darwin binary; cross-compile by overriding via
